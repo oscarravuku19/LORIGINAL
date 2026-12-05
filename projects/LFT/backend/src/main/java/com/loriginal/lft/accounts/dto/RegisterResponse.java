@@ -1,4 +1,3 @@
-
 package com.loriginal.lft.accounts.dto;
 
 import java.time.Instant;
@@ -9,6 +8,7 @@ public record RegisterResponse(
         String email,
         String firstName,
         String lastName,
+        String role,
         Instant createdAt
 ) {
 }

@@ -1,93 +1,98 @@
 # LFT Database Design
 
-## 1. Database overview
+## 1. Overview
 
-LFT uses PostgreSQL. The local development database is named `lft_db`. The application connects using the restricted PostgreSQL login role `lft_app`, rather than the PostgreSQL superuser.
+LFT uses PostgreSQL. The local development database is `lft_db`. The application connects as the restricted role `lft_app`.
 
-The database is divided into domain schemas to keep responsibilities separate.
+The database uses domain schemas to separate responsibilities.
 
 ## 2. Schemas
 
-| Schema | Domain | Current status |
+| Schema | Domain | Status |
 |---|---|---|
-| `accounts` | Application users and identity | Initial user table implemented |
-| `market` | Instruments and market data | Schema created; domain tables planned |
-| `strategies` | Strategy definitions and versions | Schema created; domain tables planned |
-| `trading` | Signals, orders, fills and positions | Schema created; domain tables planned |
-| `risk` | Limits, policies and risk decisions | Schema created; domain tables planned |
-| `analytics` | Reports and performance metrics | Schema created; domain tables planned |
-| `ai` | AI research metadata and artefacts | Schema created; domain tables planned |
-| `audit` | Audit events | Schema created; domain tables planned |
+| `accounts` | Users, auth, refresh tokens | Implemented |
+| `market` | Instruments and market data | Schema exists; tables planned |
+| `strategies` | Strategy definitions | Schema exists; tables planned |
+| `trading` | Signals, orders, fills, positions | Schema exists; tables planned |
+| `risk` | Limits, policies, decisions | Schema exists; tables planned |
+| `analytics` | Reports, metrics | Schema exists; tables planned |
+| `ai` | AI research artefacts | Schema exists; tables planned |
+| `audit` | Audit events | Schema exists; tables planned |
 
-## 3. Implemented table: `accounts.system_users`
+## 3. Applied migrations
 
-The initial user table contains:
+| Version | File | Purpose |
+|---|---|---|
+| V1 | `V1__connection_check.sql` | Empty baseline (applied, do not modify) |
+| V2 | `V2__create_system_users.sql` | `accounts.system_users` table |
+| V3 | `V3__create_refresh_tokens.sql` | `accounts.refresh_tokens` table |
+| V4 | `V4__add_user_role_and_updated_at_trigger.sql` | `role` column on `system_users`; `updated_at` trigger |
 
-| Column | Type | Purpose |
+**Never modify an applied migration.** Add a new versioned migration for every schema change.
+
+## 4. Table: `accounts.system_users`
+
+| Column | Type | Notes |
 |---|---|---|
 | `id` | UUID | Primary key |
-| `email` | `VARCHAR(255)` | Unique normalized email |
-| `password_hash` | `VARCHAR(255)` | BCrypt hash; never plaintext |
-| `first_name` | `VARCHAR(100)` | User first name |
-| `last_name` | `VARCHAR(100)` | User last name |
+| `email` | VARCHAR(255) | Unique, normalized lowercase |
+| `password_hash` | VARCHAR(255) | BCrypt-12 hash; never plaintext |
+| `first_name` | VARCHAR(100) | Trimmed |
+| `last_name` | VARCHAR(100) | Trimmed |
+| `role` | VARCHAR(50) | Default `USER` |
 | `active` | BOOLEAN | Account active flag |
-| `created_at` | TIMESTAMPTZ | Creation timestamp |
-| `updated_at` | TIMESTAMPTZ | Last update timestamp |
+| `created_at` | TIMESTAMPTZ | Set at creation, immutable |
+| `updated_at` | TIMESTAMPTZ | Maintained by DB trigger |
 
-The `id` column has a database default using `gen_random_uuid()`, although the current service also assigns a UUID before saving. The email column is unique and required.
+Index: `idx_system_users_email` on `email`.
 
-## 4. Migrations
+## 5. Table: `accounts.refresh_tokens`
 
-Flyway manages schema evolution. Migration files are located at:
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | Primary key |
+| `user_id` | UUID | FK → `system_users.id` ON DELETE CASCADE |
+| `token_hash` | VARCHAR(255) | SHA-256 hex of the raw token; unique |
+| `family_id` | UUID | Groups a rotation chain for reuse detection |
+| `expires_at` | TIMESTAMPTZ | Token expiry |
+| `created_at` | TIMESTAMPTZ | Immutable creation time |
+| `revoked_at` | TIMESTAMPTZ | NULL = active; set on rotation or logout |
+| `replaced_by_id` | UUID | FK → `refresh_tokens.id`; tracks the successor token |
 
-```text
-backend/src/main/resources/db/migration/
-```
+Indexes: `idx_refresh_tokens_user_id`, `idx_refresh_tokens_family_id`.
 
-Applied migrations are recorded in `accounts.flyway_schema_history`.
+The raw refresh token is **never stored**. Only the SHA-256 hex digest is persisted.
 
-Current known migration history:
-- `V1__connection_check.sql` — initial connection-check migration; its file was emptied after application to preserve the applied migration checksum.
-- `V2__create_system_users.sql` — creates `accounts.system_users`.
+## 6. Database access
 
-Important:
-- Never modify a migration after it has been applied.
-- Add a new versioned migration for every schema change.
-- Review SQL before applying it to persistent or production databases.
-- Back up important data before destructive migrations.
+| Property | Value |
+|---|---|
+| JDBC URL | `jdbc:postgresql://localhost:5432/lft_db` |
+| Username | `lft_app` |
+| Password | `${LFT_DB_PASSWORD}` environment variable |
+| Flyway default schema | `accounts` |
+| Hibernate DDL mode | `validate` |
 
-## 5. Database access
+Hibernate `validate` checks mappings against the database but does not modify the schema.
 
-The application configuration uses:
-- JDBC URL: `jdbc:postgresql://localhost:5432/lft_db`
-- Username: `lft_app`
-- Password: supplied through `LFT_DB_PASSWORD`
-- Flyway default schema: `accounts`
-- Flyway schemas: all eight domain schemas
-- Hibernate DDL mode: `validate`
+## 7. Database security
 
-`ddl-auto=validate` means Hibernate checks entity mappings against the database; it does not create or update the schema automatically.
+- Use `lft_app`, not the `postgres` superuser, for all application runtime connections.
+- Grant only the permissions the application needs on each schema.
+- Never commit passwords or connection strings.
+- Restrict PostgreSQL network access.
+- Avoid logging password hashes, tokens or personal data.
+- Back up the database regularly and test restoration.
 
-## 6. Database security
+## 8. Planned data domains
 
-- Do not use the `postgres` superuser as the application's runtime account.
-- Grant only the database and schema permissions required by the application.
-- Never commit passwords or connection secrets.
-- Restrict network access to PostgreSQL.
-- Use encrypted connections where required by the deployment environment.
-- Back up the database and test restoration.
-- Avoid logging password hashes, credentials or sensitive personal data.
+Before creating tables in these schemas, define ownership, indexes, retention, privacy and volume requirements:
 
-## 7. Planned data domains
-
-The following are design areas, not finalized table definitions:
-- User roles, permissions, verification and recovery.
+- User roles and permission extensions.
 - Broker connections and encrypted credential references.
 - Instruments, candles, ticks and data-source metadata.
 - Strategy definitions, versions, parameters and test results.
 - Signals, risk decisions, orders, fills and positions.
-- Account-level exposure, risk limits and trading sessions.
+- Risk limits, exposure tracking and trading-session controls.
 - AI research jobs, source references and reviewed outputs.
-- Immutable or append-oriented audit events.
-
-Before creating these tables, define ownership, retention, indexes, constraints, time-series volume and privacy requirements.
+- Immutable append-only audit events.

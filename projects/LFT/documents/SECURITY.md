@@ -2,115 +2,106 @@
 
 ## 1. Security objectives
 
-LFT handles user identities and is intended to interact with brokerage accounts and automated trading. Security must be designed into every component. This document records current controls and required future work.
+LFT handles user identities and is intended to interact with brokerage accounts and automated trading. Security must be designed into every component.
 
 ## 2. Application passwords
 
 Current implementation:
-- User passwords are hashed with Spring Security BCrypt.
-- The application configures BCrypt strength 12.
-- Password hashes are stored in `accounts.system_users.password_hash`.
-- The registration response does not include the password or hash.
+- User passwords are hashed with BCrypt, configured at strength 12.
+- Hashes are stored in `accounts.system_users.password_hash`.
+- The service validates UTF-8 byte length before hashing to enforce BCrypt's 72-byte limit.
+- Registration and login responses never include the password or hash.
 
-Requirements:
-- Never store plaintext passwords.
-- Never log passwords or password hashes.
-- Enforce password policy and request limits.
-- Account for BCrypt's 72-byte input limit, not only character count.
-- Use generic login failure messages to reduce account enumeration.
-- Add rate limiting and abuse monitoring to authentication endpoints.
+Requirements (remaining):
+- Enforce login rate limiting and account lockout policy.
+- Monitor and alert on repeated failed authentication attempts.
 
 ## 3. Database credentials
 
-The local backend uses the PostgreSQL role `lft_app`, not the `postgres` superuser.
+The backend connects as `lft_app`, not `postgres`. The password is supplied through `LFT_DB_PASSWORD`. This is suitable for local development.
 
-The password is supplied through the Windows user environment variable `LFT_DB_PASSWORD` and referenced by Spring configuration. This is suitable as a local development convenience, but an environment variable is not an encrypted secrets vault.
+Production must use a managed secrets service. Never commit secrets to source control.
 
-Production should use a managed secrets service or an appropriately protected secret-injection mechanism. Never commit secrets to Git, documentation, logs or screenshots.
+## 4. Authentication — implemented
 
-## 4. Authentication and authorization
+### Access tokens
+- Stateless signed JWT, subject = user UUID.
+- Claims: `iss`, `sub`, `role`, `iat`, `exp`.
+- Signed with HMAC-SHA (key size ≥ 32 bytes → HS256, 64 bytes → HS512).
+- Signing key from `LFT_JWT_SECRET` (Base64-encoded).
+- Validated on every request: signature, issuer, expiry.
+- Default lifetime: 15 minutes.
 
-Current state:
-- Spring Security is installed.
-- Registration and health endpoints are permitted.
-- HTTP Basic and form login are disabled.
-- Stateless session policy is configured.
-- Other routes require authentication.
-- JWT issuance and validation are not yet implemented.
+### Refresh tokens
+- 256 bits from `SecureRandom`, URL-safe Base64 encoded.
+- Only the SHA-256 hex digest is stored.
+- Rotate on each use; old token is immediately revoked.
+- Reuse detection: if a revoked+replaced token is reused, the entire family is revoked.
+- Default lifetime: 7 days.
 
-Planned controls:
-- Short-lived signed access tokens.
-- Secure refresh-token lifecycle, rotation and revocation.
-- Role- and permission-based authorization.
-- Ownership checks on all user-specific resources.
-- Secure token storage on the frontend.
-- Key rotation and signing-key protection.
-- Rate limiting for login and token endpoints.
+### Session management
+- Stateless — no server-side HTTP session.
+- CSRF is disabled; safe for stateless Bearer-token APIs where tokens are not stored in cookies.
 
-JWT signing keys must be generated securely, kept outside source control and never embedded in frontend code.
+### Planned controls
+- Refresh-token lifetime rotation and sliding-window support.
+- Role- and permission-based authorization (currently all users get `ROLE_USER`).
+- Ownership checks on user-specific resources.
+- Rate limiting for login and registration.
+- Key rotation procedure.
+- Email verification and password reset.
 
-## 5. Broker credentials
+## 5. CORS
 
-Broker/MT5 credentials are distinct from LFT application passwords.
+Configured via `lft.cors.allowed-origin` (defaults to `http://localhost:5173`). Only the configured origin is allowed. No wildcard CORS is acceptable in production.
 
-Requirements:
-- Do not reuse LFT user passwords for broker login.
-- Store broker secrets only if the integration requires it.
-- Encrypt secrets using a managed key or secrets service.
-- Restrict access to the MT5 adapter.
-- Avoid returning broker credentials to the frontend after setup.
-- Support credential rotation and disconnection.
-- Audit credential-management actions without logging the secret itself.
+Override for production: set `LFT_CORS_ORIGIN` environment variable to the actual frontend domain.
 
-## 6. Trading safety
+## 6. Broker credentials
+
+Requirements (not yet implemented):
+- Never reuse LFT passwords for broker login.
+- Store broker secrets encrypted.
+- Restrict to the MT5 adapter component.
+- Support rotation and audit.
+
+## 7. Trading safety
 
 - No strategy or AI component may bypass the central risk gateway.
-- Validate instrument, quantity, price, stop-loss and take-profit parameters.
-- Enforce account-level and system-level exposure limits.
-- Provide trading enable/disable controls with authorization.
-- Record accepted and rejected signals with reasons.
-- Reconcile uncertain order outcomes before retrying.
-- Provide an emergency stop procedure.
-- Test in demo/paper environments before any live trading.
+- The risk gateway is not yet implemented — live trading must remain disabled until it is complete.
+- `live_trading_enabled` must default to `false`.
+- Validate every order parameter server-side.
+- Record all signal approvals and rejections with reasons.
+- Provide an emergency stop.
 
-## 7. Web and API security
+## 8. Web and API security
 
 Before production:
 - Enforce HTTPS.
-- Configure CORS with explicit trusted origins.
-- Validate all input and constrain payload sizes.
-- Apply rate limits and abuse detection.
-- Keep Actuator details private.
+- Restrict CORS to the actual frontend domain.
+- Apply rate limits on auth endpoints.
+- Keep Actuator detail protected (`when-authorized`).
 - Use secure headers.
-- Review CSRF decisions in the context of the final token/cookie design.
-- Avoid leaking stack traces or internal identifiers.
-- Keep dependencies patched and scan for known vulnerabilities.
+- Audit security-relevant events.
+- Keep dependencies patched.
 
-## 8. Audit and monitoring
+## 9. Actuator
 
-Record security-relevant events such as:
-- Successful and failed authentication.
-- Account changes.
-- Permission changes.
-- Broker connection changes.
-- Strategy activation/deactivation.
-- Risk configuration changes.
-- Trade approval, rejection and execution events.
+`management.endpoint.health.show-details=when-authorized` — health details are only exposed to authenticated requests.
+Exposed endpoints: `health` and `info` only.
 
-Audit records should be protected from unauthorized modification and should not contain passwords, access tokens or raw broker secrets.
+## 10. Release checklist
 
-## 9. Release checklist
-
-- [ ] JWT design and implementation reviewed.
-- [ ] Refresh-token rotation and revocation tested.
-- [ ] Password byte-length policy enforced.
-- [ ] Login rate limiting enabled.
-- [ ] Secrets removed from source and build artefacts.
-- [ ] HTTPS configured.
-- [ ] CORS restricted.
-- [ ] Authorization and ownership tests pass.
-- [ ] Broker secrets protected.
-- [ ] Risk gateway cannot be bypassed.
-- [ ] Audit events verified.
-- [ ] Backup and recovery tested.
+- [x] JWT implemented and tested.
+- [x] Refresh-token rotation implemented and tested.
+- [x] BCrypt byte-length guard implemented.
+- [x] No secrets in source code.
+- [x] CORS configured (not wildcard).
+- [ ] Login rate limiting.
+- [ ] Refresh-token sliding-window / absolute expiry.
+- [ ] Role-based authorization beyond ROLE_USER.
+- [ ] HTTPS enforced.
+- [ ] Broker credentials protected.
+- [ ] Risk gateway complete and non-bypassable.
+- [ ] Audit events persisted.
 - [ ] Demo trading and failure scenarios tested.

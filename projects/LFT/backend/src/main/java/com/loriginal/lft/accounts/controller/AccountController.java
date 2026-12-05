@@ -1,4 +1,3 @@
-
 package com.loriginal.lft.accounts.controller;
 
 import com.loriginal.lft.accounts.dto.RegisterRequest;
@@ -40,14 +39,12 @@ public class AccountController {
                 user.getEmail(),
                 user.getFirstName(),
                 user.getLastName(),
+                user.getRole(),
                 user.getCreatedAt()
         );
 
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(ApiResponse.success(
-                        "Account registered successfully.",
-                        response
-                ));
+                .body(ApiResponse.success("Account registered successfully.", response));
     }
 }
