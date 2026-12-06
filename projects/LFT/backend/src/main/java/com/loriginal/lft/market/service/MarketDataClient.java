@@ -41,7 +41,6 @@ public class MarketDataClient {
     ) {
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
-                .defaultHeaders(h -> h.setContentType(MediaType.APPLICATION_JSON))
                 .build();
 
         log.info("MarketDataClient configured: baseUrl={}, connectTimeout={}ms, readTimeout={}ms",

@@ -1,0 +1,51 @@
+[INFO] Scanning for projects...
+[INFO] Loaded 24766 auto-discovered prefixes for remote repository central (prefixes-central.txt)
+[INFO] 
+[INFO] ---------------------< com.loriginal:lft-backend >----------------------
+[INFO] Building  0.0.1-SNAPSHOT
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] Loaded 24766 auto-discovered prefixes for remote repository maven-central (prefixes-maven-central.txt)
+[WARNING] Could not transfer metadata /.meta/prefixes.txt from/to flyway-community-db-support (https://maven.pkg.github.com/flyway/flyway-community-db-support): HTTP Status: 401
+[WARNING] Could not transfer metadata /.meta/prefixes.txt from/to MavenFeed (https://red-gate.pkgs.visualstudio.com/MavenFeed/_packaging/MavenFeed/maven/v1/): HTTP Status: 401
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ lft-backend ---
+[INFO] Deleting c:\Users\oscar\projects\LORIGINAL\projects\LFT\backend\target
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ lft-backend ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 8 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ lft-backend ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 83 source files with javac [debug parameters release 21] to target\classes
+[INFO] /c:/Users/oscar/projects/LORIGINAL/projects/LFT/backend/src/main/java/com/loriginal/lft/analytics/controller/AnalysisController.java: c:\Users\oscar\projects\LORIGINAL\projects\LFT\backend\src\main\java\com\loriginal\lft\analytics\controller\AnalysisController.java uses or overrides a deprecated API.
+[INFO] /c:/Users/oscar/projects/LORIGINAL/projects/LFT/backend/src/main/java/com/loriginal/lft/analytics/controller/AnalysisController.java: Recompile with -Xlint:deprecation for details.
+[INFO] -------------------------------------------------------------
+[ERROR] COMPILATION ERROR : 
+[INFO] -------------------------------------------------------------
+[ERROR] /c:/Users/oscar/projects/LORIGINAL/projects/LFT/backend/src/main/java/com/loriginal/lft/config/JacksonConfig.java:[3,54] package org.springframework.boot.autoconfigure.jackson does not exist
+[ERROR] /c:/Users/oscar/projects/LORIGINAL/projects/LFT/backend/src/main/java/com/loriginal/lft/config/JacksonConfig.java:[23,12] cannot find symbol
+  symbol:   class JsonMapperBuilderCustomizer
+  location: class com.loriginal.lft.config.JacksonConfig
+[INFO] 2 errors 
+[INFO] -------------------------------------------------------------
+[INFO] ------------------------------------------------------------------------
+[ERROR] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  5.274 s
+[INFO] Finished at: 2026-12-06T13:48:57+02:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile (default-compile) on project lft-backend: Compilation failure: Compilation failure: 
+[ERROR] /c:/Users/oscar/projects/LORIGINAL/projects/LFT/backend/src/main/java/com/loriginal/lft/config/JacksonConfig.java:[3,54] package org.springframework.boot.autoconfigure.jackson does not exist
+[ERROR] /c:/Users/oscar/projects/LORIGINAL/projects/LFT/backend/src/main/java/com/loriginal/lft/config/JacksonConfig.java:[23,12] cannot find symbol
+[ERROR]   symbol:   class JsonMapperBuilderCustomizer
+[ERROR]   location: class com.loriginal.lft.config.JacksonConfig
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+EXIT_CODE=1

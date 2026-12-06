@@ -1,0 +1,43 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.13.17, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\oscar\projects\LORIGINAL\projects\LFT\python-services\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\oscar\projects\LORIGINAL\projects\LFT\python-services
+plugins: anyio-4.16.0
+collecting ... collected 34 items
+
+tests/test_analysis_service.py::TestEma::test_ema_all_none_when_insufficient_data PASSED [  2%]
+tests/test_analysis_service.py::TestEma::test_ema_seed_equals_sma_at_period_index PASSED [  5%]
+tests/test_analysis_service.py::TestEma::test_ema_advances_upward_on_rising_prices PASSED [  8%]
+tests/test_analysis_service.py::TestEma::test_ema_period_1_equals_close PASSED [ 11%]
+tests/test_analysis_service.py::TestEma::test_ema_exact_value PASSED     [ 14%]
+tests/test_analysis_service.py::TestRsi::test_rsi_insufficient_data_all_none PASSED [ 17%]
+tests/test_analysis_service.py::TestRsi::test_rsi_all_gains_gives_100 PASSED [ 20%]
+tests/test_analysis_service.py::TestRsi::test_rsi_all_losses_gives_0 PASSED [ 23%]
+tests/test_analysis_service.py::TestRsi::test_rsi_flat_gives_50_ish PASSED [ 26%]
+tests/test_analysis_service.py::TestRsi::test_rsi_bounded_0_100 PASSED   [ 29%]
+tests/test_analysis_service.py::TestAtr::test_atr_insufficient_data_all_none PASSED [ 32%]
+tests/test_analysis_service.py::TestAtr::test_atr_seed_value_known_input PASSED [ 35%]
+tests/test_analysis_service.py::TestAtr::test_atr_non_negative PASSED    [ 38%]
+tests/test_analysis_service.py::TestAdx::test_adx_insufficient_data_all_none PASSED [ 41%]
+tests/test_analysis_service.py::TestAdx::test_adx_bounded_0_100 PASSED   [ 44%]
+tests/test_analysis_service.py::TestAdx::test_strong_trend_gives_high_adx PASSED [ 47%]
+tests/test_analysis_service.py::TestSwings::test_clear_swing_high_detected PASSED [ 50%]
+tests/test_analysis_service.py::TestSwings::test_clear_swing_low_detected PASSED [ 52%]
+tests/test_analysis_service.py::TestSwings::test_no_swings_on_flat_data PASSED [ 55%]
+tests/test_analysis_service.py::TestSwings::test_confirmed_flag_correct PASSED [ 58%]
+tests/test_analysis_service.py::TestClassification::test_sideways_when_adx_below_20 PASSED [ 61%]
+tests/test_analysis_service.py::TestClassification::test_bullish_when_short_ema_above_long PASSED [ 64%]
+tests/test_analysis_service.py::TestClassification::test_bearish_when_short_ema_below_long PASSED [ 67%]
+tests/test_analysis_service.py::TestClassification::test_trend_strength_boundaries PASSED [ 70%]
+tests/test_analysis_service.py::TestClassification::test_volatility_thresholds PASSED [ 73%]
+tests/test_analysis_service.py::TestAnalyse::test_analyse_returns_response PASSED [ 76%]
+tests/test_analysis_service.py::TestAnalyse::test_indicators_non_empty_with_sufficient_data PASSED [ 79%]
+tests/test_analysis_service.py::TestAnalyse::test_warnings_on_insufficient_data PASSED [ 82%]
+tests/test_analysis_service.py::TestAnalyse::test_no_warnings_with_adequate_data PASSED [ 85%]
+tests/test_analysis_service.py::TestAnalyse::test_classifications_present_with_adequate_data PASSED [ 88%]
+tests/test_analysis_service.py::TestAnalyse::test_all_classifications_bullish_on_strongly_rising PASSED [ 91%]
+tests/test_analysis_service.py::TestAnalyse::test_swing_points_detected PASSED [ 94%]
+tests/test_analysis_service.py::TestAnalyse::test_response_indicator_values_finite PASSED [ 97%]
+tests/test_analysis_service.py::TestAnalyse::test_empty_bars_still_handled PASSED [100%]
+
+============================= 34 passed in 0.31s ==============================

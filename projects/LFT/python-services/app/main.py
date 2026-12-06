@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies import get_connection_manager
-from app.api.routes import candles, health, instruments, ticks
+from app.api.routes import candles, health, instruments, ticks, analysis
 from app.config.logging_config import configure_logging
 from app.config.settings import settings
 
@@ -48,6 +48,7 @@ def create_app() -> FastAPI:
     app.include_router(instruments.router)
     app.include_router(candles.router)
     app.include_router(ticks.router)
+    app.include_router(analysis.router)
 
     @app.on_event("startup")
     async def startup() -> None:
