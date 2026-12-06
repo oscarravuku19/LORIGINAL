@@ -38,7 +38,38 @@ LORIGINAL/
         └── tests/
 ```
 
-## 3. Backend commands
+## 3. Python market-data service commands
+
+Run from `python-services/`.
+
+Install dependencies (first time):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Configure environment:
+
+```powershell
+Copy-Item .env.example .env
+# Edit .env with your MT5 credentials if needed
+```
+
+Start the service:
+
+```powershell
+.\.venv\Scripts\python.exe run.py
+```
+
+The service starts on `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
+
+Verify import health:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from app.main import app; print('OK')"
+```
+
+## 4. Backend commands
 
 Run commands from `backend/`.
 
