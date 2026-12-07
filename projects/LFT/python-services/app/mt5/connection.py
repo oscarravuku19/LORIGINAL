@@ -122,6 +122,46 @@ class Mt5ConnectionManager:
 
     # ── Status ────────────────────────────────────────────────────────────────
 
+
+    def get_diagnostics(self) -> dict[str, Any]:
+        """
+        Read raw account/terminal metadata from the existing connection.
+
+        Unlike get_status(), this method never initializes or reconnects MT5.
+        It is diagnostic-only and must remain free of order/execution calls.
+        """
+        if not MT5_AVAILABLE or not self._initialized:
+            raise RuntimeError("Existing MT5 connection is not initialized.")
+
+        try:
+            account_info = mt5.account_info()
+            terminal_info = mt5.terminal_info()
+        except Exception as exc:
+            raise RuntimeError(f"MT5 diagnostics failed: {type(exc).__name__}") from exc
+
+        if account_info is None or terminal_info is None:
+            raise RuntimeError("MT5 account or terminal metadata is unavailable.")
+
+        raw_trade_mode = getattr(account_info, "trade_mode", None)
+        try:
+            raw_trade_mode = int(raw_trade_mode) if raw_trade_mode is not None else None
+        except (TypeError, ValueError):
+            raw_trade_mode = None
+
+        trade_modes = {0: "DEMO", 1: "CONTEST", 2: "REAL"}
+        return {
+            "connected": bool(getattr(terminal_info, "connected", False)),
+            "server": getattr(account_info, "server", None),
+            "company": getattr(account_info, "company", None),
+            "trade_mode_raw": raw_trade_mode,
+            "trade_mode_label": trade_modes.get(raw_trade_mode),
+            "terminal_name": getattr(terminal_info, "name", None),
+            "terminal_company": getattr(terminal_info, "company", None),
+            "terminal_tradeapi_disabled": getattr(terminal_info, " tradeapi_disabled", None),
+            "terminal_trade_allowed": getattr(account_info, "trade_allowed", None),
+            "terminal_trade_expert": getattr(account_info, "trade_expert", None),
+        }
+
     def get_status(self) -> Mt5ConnectionStatus:
         if not MT5_AVAILABLE:
             return Mt5ConnectionStatus(
