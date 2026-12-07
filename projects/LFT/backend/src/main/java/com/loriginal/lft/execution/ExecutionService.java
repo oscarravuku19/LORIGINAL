@@ -340,9 +340,13 @@ public class ExecutionService {
                 notes.add("Kill switch ENGAGED: protection not verified on the resulting position.");
             }
         } else if ("REJECTED".equals(status) || "BLOCKED".equals(status) || "NOT_FOUND".equals(status)) {
-            lifecycle.transition(c, CandidateState.FAILED, status + " via " + via + ": " + String.join("; ",
-                    r.details() == null ? List.of() : r.details()) + (r.retcodeName() != null ? " (" + r.retcodeName() + ")" : ""),
+            String detail = String.join("; ", r.details() == null ? List.of() : r.details());
+            lifecycle.transition(c, CandidateState.FAILED, status + " via " + via + ": " + detail
+                    + (r.retcodeName() != null ? " (" + r.retcodeName() + ")" : ""),
                     "execution", Map.of("status", status));
+            if ("BLOCKED".equals(status)) {
+                notes.add("Execution BLOCKED via " + via + ": " + detail);
+            }
         } else {
             notes.add("Outcome " + status + ": candidate stays EXECUTION_PENDING. Resolve with POST .../resolve (lookup only).");
             log.warn("Execution {} for {} is {}; awaiting lookup", c.clientOrderId(), c.id(), status);
