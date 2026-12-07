@@ -23,3 +23,21 @@ def mt5_status(
     Does NOT expose account passwords or credentials.
     """
     return connection.get_status()
+
+
+@router.get("/mt5/diagnostics")
+def mt5_diagnostics(
+    connection: Mt5ConnectionManager = Depends(get_connection_manager),
+) -> dict:
+    """
+    Read raw account/terminal metadata from the already-initialized MT5
+    connection. Does not reconnect, expose credentials, or execute trades.
+    """
+    try:
+        return connection.get_diagnostics()
+    except RuntimeError as exc:
+        from fastapi import HTTPException, status
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
