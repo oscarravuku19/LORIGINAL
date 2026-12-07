@@ -276,7 +276,7 @@ class TrendPullbackStrategyTest {
     @Test
     void multipleConsecutiveTouchesFormOneEpisode() {
         H1 f = H1.buy();
-        f.at(4, "1.10050", "1.10200", "1.10020", "1.10100");   // touches (low within tolerance)
+        f.at(3, "1.10050", "1.10200", "1.10020", "1.10100");   // consecutive touch immediately before the default back-2 touch
         StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
 
         assertThat(d.status()).isEqualTo(Status.CANDIDATE);
