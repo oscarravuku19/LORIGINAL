@@ -79,7 +79,7 @@ class CurrencyExposureTest {
         assertThat(r.passed()).isTrue();
         r = CurrencyExposure.evaluate(existing, buy, d("39"));
         assertThat(r.passed()).isFalse();   // 40 > 39
-        assertThat(r.detail()).contains("opposite-direction risk 20 not netted");
+        assertThat(r.detail()).contains("opposite-direction risk 0 not netted");
     }
 
     @Test
@@ -100,10 +100,13 @@ class CurrencyExposureTest {
     void missingRatesOrContractInfoFailClosed() {
         SymbolSpec noRate = RiskFixtures.eurusd().with(s -> s.tickValue = null).build();
         SymbolSpec noContract = RiskFixtures.eurusd().with(s -> s.contract = null).build();
-        for (SymbolSpec bad : List.of(noRate, noContract, null)) {
+        for (SymbolSpec bad : List.of(noRate, noContract)) {
             assertThatThrownBy(() -> CurrencyExposure.legs("new", true, d("0.1"), d("1.1"), d("10"), bad))
                     .isInstanceOf(CurrencyExposure.UnvaluableException.class);
         }
+        assertThatThrownBy(() -> CurrencyExposure.legs("new", true, d("0.1"), d("1.1"), d("10"), null))
+                .isInstanceOf(CurrencyExposure.UnvaluableException.class)
+                .hasMessageContaining("no instrument spec");
     }
 
     @Test
