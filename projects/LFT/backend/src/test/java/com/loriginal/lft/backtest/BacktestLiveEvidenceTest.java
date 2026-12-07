@@ -143,7 +143,11 @@ class BacktestLiveEvidenceTest {
         StringBuilder sb = new StringBuilder();
         r.coverage().forEach((sym, list) -> list.stream().filter(c -> c.timeframe().equals(tf)).forEach(c -> sb.append(sym).append(' ')
                 .append(c.firstBarOpenUtc()).append("..").append(c.lastBarCloseUtc()).append(" ").append(c.bars()).append(" bars, ")
-                .append(c.barsInEvaluationWindow()).append(" in window, ").append(c.otherGaps()).append(" non-weekend gaps; "))); 
+                .append(c.barsInEvaluationWindow()).append(" in window, ").append(c.otherGaps()).append(" non-weekend gaps / ")
+                .append(c.missingBarsInOtherGaps()).append(" missing bars; largest=")
+                .append(c.largestOtherGaps() == null ? List.of() : c.largestOtherGaps().stream().limit(3)
+                        .map(g -> g.fromCloseUtc() + ".." + g.toOpenUtc() + " (" + g.missingBars() + " bars)").toList())
+                .append("; zero/missing spread bars=").append(c.zeroOrMissingSpreadBars()).append("; ")));
         return sb.toString();
     }
 
