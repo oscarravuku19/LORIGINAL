@@ -221,10 +221,13 @@ public class ExecutionService {
                 || spec.tradeTickSize() == null || spec.tradeTickSize().signum() <= 0) {
             throw new ExecutionRefusedException("Quote missing or invalid at authorization for " + c.symbol());
         }
-        BigDecimal slGap = buy ? c.stopLoss().subtract(d.stopLoss()) : d.stopLoss().subtract(c.stopLoss());
-        if (slGap.signum() < 0 || slGap.compareTo(spec.tradeTickSize()) >= 0) {
-            problems.add("approved SL " + d.stopLoss() + " differs from the candidate's structural SL " + c.stopLoss()
-                    + " by more than tick alignment");
+        // Positive looserBy means the approved stop moves farther from entry than the strategy's
+        // structural stop. Tighter stops are valid; looser stops are accepted only within one tick
+        // of rounding tolerance. BUY stops tighten upward; SELL stops tighten downward.
+        BigDecimal looserBy = buy ? c.stopLoss().subtract(d.stopLoss()) : d.stopLoss().subtract(c.stopLoss());
+        if (looserBy.compareTo(spec.tradeTickSize()) > 0) {
+            problems.add("approved SL " + d.stopLoss() + " is looser than the candidate's structural SL " + c.stopLoss()
+                    + " by " + looserBy.toPlainString() + " (tick tolerance " + spec.tradeTickSize().toPlainString() + ")");
         }
         BigDecimal live = buy ? spec.ask() : spec.bid();
         BigDecimal dist = d.entryPrice().subtract(d.stopLoss()).abs();
