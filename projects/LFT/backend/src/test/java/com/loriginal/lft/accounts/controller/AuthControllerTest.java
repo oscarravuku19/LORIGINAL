@@ -1,6 +1,5 @@
 package com.loriginal.lft.accounts.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loriginal.lft.accounts.dto.AuthenticatedUserResponse;
 import com.loriginal.lft.accounts.dto.LoginResponse;
 import com.loriginal.lft.accounts.entity.SystemUser;
@@ -35,7 +34,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
 
     @Autowired MockMvc mockMvc;
-    @Autowired ObjectMapper objectMapper;
 
     @MockitoBean AuthService authService;
     @MockitoBean SystemUserRepository userRepository;
