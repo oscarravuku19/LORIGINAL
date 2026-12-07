@@ -388,7 +388,7 @@ class DefaultRiskEngineTest {
     @Test
     void volumeBelowMinimumIsRejectedNotRoundedUp() {
         RiskDecision d = run(new Fx().spec(s -> s.volMin = d("0.50")), buy());
-        assertThat(failed(d)).containsExactly("position-sizing");
+        assertThat(failed(d)).containsExactly("position-sizing", "aggregate-open-risk", "currency-exposure", "daily-loss");
         assertThat(d.volume()).isNull();
         assertThat(d.riskAmount()).isNull();
         assertThat(check(d, "position-sizing").detail()).contains("minimum lot 0.5").contains("would risk 100")
@@ -401,7 +401,7 @@ class DefaultRiskEngineTest {
         // 0.13 lots x 200/lot = 26 > 25: floor(25/200/0.01) = 0.12... use volMin 0.13
         Fx fx = new Fx().spec(s -> s.volMin = d("0.13"));
         RiskDecision d = run(fx, buy());
-        assertThat(failed(d)).containsExactly("position-sizing");
+        assertThat(failed(d)).containsExactly("position-sizing", "aggregate-open-risk", "currency-exposure", "daily-loss");
         assertThat(check(d, "position-sizing").detail())
                 .contains("minimum lot 0.13").contains("26").contains("risk budget");
     }
@@ -567,7 +567,7 @@ class DefaultRiskEngineTest {
         fx.realized = d("-10");
         RiskDecision d = run(fx, buy());
         assertThat(failed(d)).containsExactly("daily-loss");
-        assertThat(check(d, "daily-loss").detail()).contains("floating=-85").contains("loss=95");
+        assertThat(check(d, "daily-loss").detail()).contains("floating (profit+swap)=-85").contains("loss=95");
     }
 
     @Test
