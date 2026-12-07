@@ -219,6 +219,22 @@ class ExecutionServiceTest {
     }
 
     @Test
+    void tighterApprovedStopThanTheStructuralStopIsAllowed() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("EURUSD", TradeIntent.Side.BUY, new BigDecimal("1.10000"), new BigDecimal("1.10780"),
+                        new BigDecimal("1.10250"), NOW), DECISION_ID));
+        when(client.send(any(), anyString())).thenReturn(result("REJECTED", false));
+
+        ExecutionService.ExecutionOutcome outcome = enabled().execute(candidate.id(), "op");
+
+        assertThat(outcome.result().status()).isEqualTo("REJECTED");
+        @SuppressWarnings({ "unchecked", "rawtypes" })
+        ArgumentCaptor<Map> request = ArgumentCaptor.forClass(Map.class);
+        verify(client).send(request.capture(), eq("t0ken"));
+        assertThat(request.getValue().get("sl")).isEqualTo("1.1");
+    }
+
+    @Test
     void quoteMovedAfterApprovalIsRefused() {
         when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10490", "1.10500"));
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
