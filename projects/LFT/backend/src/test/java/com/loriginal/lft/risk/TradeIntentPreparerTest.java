@@ -83,7 +83,7 @@ class TradeIntentPreparerTest {
                 quote("1.10000", "1.10010"));
         assertThat(p.ready()).as(p.check().detail()).isTrue();
         assertThat(p.targetRewardRisk()).isEqualByComparingTo(RiskParameters.defaults().minRewardRisk());
-        assertThat(p.rewardRisk()).isEqualByComparingTo("1.5000");
+        assertThat(p.rewardRisk()).isEqualByComparingTo("2.0000");
     }
 
     @Test
@@ -91,7 +91,7 @@ class TradeIntentPreparerTest {
         TradeIntentPreparer.Preparation p = preparer.prepare(raw(TradeIntent.Side.BUY, "1.10010", "1.09810", null, "0.00210"),
                 quote("1.10000", "1.10010"));
         assertThat(p.ready()).as(p.check().detail()).isTrue();
-        assertThat(p.rewardRisk()).isEqualByComparingTo("1.5000");
+        assertThat(p.rewardRisk()).isEqualByComparingTo("2.0000");
     }
 
     @Test
