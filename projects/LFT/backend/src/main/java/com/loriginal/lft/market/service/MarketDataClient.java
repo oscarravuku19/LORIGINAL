@@ -7,14 +7,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
-import java.time.Instant;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -39,11 +42,21 @@ public class MarketDataClient {
             @Value("${lft.market-data-service.connect-timeout-ms:3000}") int connectTimeoutMs,
             @Value("${lft.market-data-service.read-timeout-ms:30000}") int readTimeoutMs
     ) {
+        // HTTP/1.1 (uvicorn rejects the JDK client's h2c upgrade, see AnalyticsClient) and the
+        // configured timeouts, which were previously read but not applied.
+        HttpClient httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
+                .requestFactory(requestFactory)
                 .build();
 
-        log.info("MarketDataClient configured: baseUrl={}, connectTimeout={}ms, readTimeout={}ms",
+        log.info("MarketDataClient configured: baseUrl={}, protocol=HTTP/1.1, connectTimeout={}ms, readTimeout={}ms",
                 baseUrl, connectTimeoutMs, readTimeoutMs);
     }
 
@@ -111,46 +124,47 @@ public class MarketDataClient {
     // ── Candles ───────────────────────────────────────────────────────────────
 
     /**
-     * Fetch historical candles from the Python service.
+     * Fetch candles by raw broker server time (S2 contract), ascending by {@code server_time_raw}.
      *
-     * <p>URI query parameters are built with {@link UriComponentsBuilder} to
-     * ensure ISO-8601 timestamp values are correctly URL-encoded.</p>
+     * <ul>
+     *   <li>{@code serverFrom} set: half-open raw window {@code [serverFrom, serverTo)}, the FIRST
+     *       {@code limit} bars (forward). {@code serverTo} null means up to MT5's current bar.</li>
+     *   <li>{@code serverFrom} null: the most recent {@code limit} bars.</li>
+     * </ul>
      *
-     * @param brokerSymbol broker-specific symbol (e.g. "EURUSD")
-     * @param timeframe    timeframe label (e.g. "H1")
-     * @param from         start time inclusive, or null for most-recent N
-     * @param to           end time inclusive, or null for now
-     * @param limit        maximum candles (capped by Python service config)
-     * @return list of candle DTOs, empty on any failure
+     * <p>Only integer raw bounds are sent; no datetimes, so no time zone can be applied on the way.
+     * Unlike the other methods, failures are NOT turned into an empty list: an outage must never
+     * look like "no data", or callers would advance past data they never received.</p>
+     *
+     * @throws MarketDataException if the service is unreachable or answers with a non-2xx status
      */
-    public List<PythonCandleDto> getCandles(
-            String brokerSymbol, String timeframe, Instant from, Instant to, int limit) {
+    public List<PythonCandleDto> getCandlesByServerTime(
+            String brokerSymbol, String timeframe, Long serverFrom, Long serverTo, int limit) {
+        if (serverTo != null && serverFrom == null) {
+            throw new IllegalArgumentException("serverTo requires serverFrom.");
+        }
+        UriComponentsBuilder ub = UriComponentsBuilder
+                .fromPath("/candles/{symbol}")
+                .queryParam("timeframe", timeframe)
+                .queryParam("limit", limit);
+        if (serverFrom != null) ub.queryParam("server_from", serverFrom);
+        if (serverTo != null)   ub.queryParam("server_to", serverTo);
+        String uri = ub.buildAndExpand(brokerSymbol).toUriString();
+
+        log.debug("Requesting candles: {}", uri);
         try {
-            UriComponentsBuilder ub = UriComponentsBuilder
-                    .fromPath("/candles/{symbol}")
-                    .queryParam("timeframe", timeframe)
-                    .queryParam("limit", limit);
-
-            if (from != null) ub.queryParam("from", from.toString());
-            if (to != null)   ub.queryParam("to", to.toString());
-
-            String uri = ub.buildAndExpand(brokerSymbol).toUriString();
-
-            log.debug("Requesting candles: {}", uri);
-
             List<PythonCandleDto> result = restClient.get()
                     .uri(uri)
                     .retrieve()
                     .body(new ParameterizedTypeReference<>() {});
-
             List<PythonCandleDto> candles = result != null ? result : List.of();
             log.debug("Python service returned {} candles for {} {}", candles.size(), brokerSymbol, timeframe);
             return candles;
-
+        } catch (RestClientResponseException e) {
+            throw new MarketDataException("Python service rejected " + uri + ": HTTP "
+                    + e.getStatusCode().value() + " " + e.getResponseBodyAsString(StandardCharsets.UTF_8), e);
         } catch (RestClientException e) {
-            log.warn("Failed to fetch candles for {} {} from Python service: {}",
-                    brokerSymbol, timeframe, e.getMessage());
-            return List.of();
+            throw new MarketDataException("Python service unavailable for " + uri + ": " + e.getMessage(), e);
         }
     }
 }

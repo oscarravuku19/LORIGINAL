@@ -9,7 +9,10 @@ import com.loriginal.lft.market.dto.SyncRequest;
 import com.loriginal.lft.market.dto.IngestResult;
 import com.loriginal.lft.market.service.CandleService;
 import com.loriginal.lft.market.service.InstrumentService;
+import com.loriginal.lft.market.service.MarketDataException;
 import com.loriginal.lft.market.service.MarketStatusService;
+import com.loriginal.lft.market.time.BrokerTimeConverter.BrokerTimeException;
+import org.springframework.dao.DataIntegrityViolationException;
 import com.loriginal.lft.market.dto.CandleResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -126,6 +129,9 @@ public class MarketController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalStateException e) { // includes LegacyTimeSeriesException
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error(e.getMessage()));
         }
     }
 
@@ -137,9 +143,13 @@ public class MarketController {
      *   <li>{@code brokerName} — required</li>
      *   <li>{@code brokerSymbol} — required</li>
      *   <li>{@code timeframe} — required</li>
-     *   <li>{@code from} — optional start time (resumes from last known if omitted)</li>
+     *   <li>{@code from} — optional UTC start, inclusive (resumes after the last stored bar if omitted)</li>
+     *   <li>{@code to} — optional UTC end, exclusive (requires {@code from})</li>
      *   <li>{@code limit} — optional batch size (default 500)</li>
      * </ul>
+     * <p>Errors: 400 invalid request; 409 legacy series (blocked until S5) or a database constraint
+     * violation; 422 a bar in a DST gap/overlap; 502 Python unavailable or contract violation.
+     * Nothing is persisted when an error is returned.</p>
      */
     @PostMapping("/candles/ingest")
     public ResponseEntity<ApiResponse<IngestResult>> ingestCandles(
@@ -147,13 +157,27 @@ public class MarketController {
             @RequestParam String brokerSymbol,
             @RequestParam String timeframe,
             @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "500") int limit
     ) {
         try {
-            IngestResult result = candleService.ingestCandles(brokerName, brokerSymbol, timeframe, from, limit);
+            IngestResult result = candleService.ingestCandles(brokerName, brokerSymbol, timeframe, from, to, limit);
             return ResponseEntity.ok(ApiResponse.success(result.message(), result));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        } catch (BrokerTimeException e) {
+            return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
+                    .body(ApiResponse.error(e.getMessage()));
+        } catch (MarketDataException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(ApiResponse.error(e.getMessage()));
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Candle write rejected by a database constraint (possibly a concurrent"
+                            + " ingestion). Nothing from this request was stored."));
+        } catch (IllegalStateException e) { // includes LegacyTimeSeriesException
+            return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(ApiResponse.error(e.getMessage()));
         }
     }

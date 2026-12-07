@@ -1,0 +1,119 @@
+package com.loriginal.lft.market.service;
+
+import com.loriginal.lft.market.dto.CandleResponse;
+import com.loriginal.lft.market.entity.Candle;
+import com.loriginal.lft.market.entity.Instrument;
+import com.loriginal.lft.market.entity.TimeStatus;
+import com.loriginal.lft.market.repository.BrokerInstrumentRepository;
+import com.loriginal.lft.market.repository.CandleRepository;
+import com.loriginal.lft.market.repository.InstrumentRepository;
+import com.loriginal.lft.market.repository.MarketDataSyncRepository;
+import com.loriginal.lft.market.time.BrokerTimeConverter;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** C8 and legacy protection on the Java read API (GET /api/v1/market/candles/{symbol}). */
+class CandleServiceQueryTest {
+
+    private CandleRepository candles;
+    private CandleService service;
+    private Instrument inst;
+
+    @BeforeEach
+    void setUp() {
+        candles = mock(CandleRepository.class);
+        InstrumentRepository instruments = mock(InstrumentRepository.class);
+        inst = new Instrument();
+        inst.setId(UUID.randomUUID());
+        inst.setSymbol("EURUSD");
+        when(instruments.findBySymbol("EURUSD")).thenReturn(Optional.of(inst));
+        Clock clock = Clock.fixed(Instant.parse("2026-12-07T10:00:00Z"), ZoneOffset.UTC);
+        service = new CandleService(candles, instruments, mock(BrokerInstrumentRepository.class),
+                mock(MarketDataSyncRepository.class), mock(MarketDataClient.class),
+                new CandleValidationService(clock), BrokerTimeConverter.metaQuotesDemo(), clock);
+    }
+
+    private Candle candle(String openTime, long raw, TimeStatus status) {
+        Candle c = new Candle();
+        c.setId(UUID.randomUUID());
+        c.setInstrument(inst);
+        c.setTimeframe("H1");
+        c.setOpenTime(Instant.parse(openTime));
+        c.setServerTimeRaw(raw);
+        c.setTimeStatus(status);
+        c.setTzRuleId(status == TimeStatus.UTC_CONVERTED ? "MQDEMO-EET-EU-v1" : null);
+        c.setOpenPrice(BigDecimal.ONE);
+        c.setHighPrice(BigDecimal.ONE);
+        c.setLowPrice(BigDecimal.ONE);
+        c.setClosePrice(BigDecimal.ONE);
+        return c;
+    }
+
+    private void legacy(boolean present) {
+        when(candles.existsByInstrumentIdAndTimeframeAndTimeStatus(inst.getId(), "H1", TimeStatus.LEGACY_SERVER_WALL))
+                .thenReturn(present);
+    }
+
+    @Test
+    void latestCandlesOfALegacySeriesAreStillReturnedAndFlagged() {
+        legacy(true);
+        when(candles.findLatestByInstrumentAndTimeframe(eq(inst.getId()), eq("H1"), any()))
+                .thenReturn(new ArrayList<>(List.of(candle("2026-12-04T23:00:00Z", 1_796_425_200L, TimeStatus.LEGACY_SERVER_WALL))));
+
+        List<CandleResponse> r = service.getCandles("EURUSD", "H1", null, null, 500);
+
+        assertThat(r).singleElement().satisfies(c -> {
+            assertThat(c.openTime()).isEqualTo(Instant.parse("2026-12-04T23:00:00Z")); // unchanged
+            assertThat(c.serverTimeRaw()).isEqualTo(1_796_425_200L);
+            assertThat(c.timeStatus()).isEqualTo(TimeStatus.LEGACY_SERVER_WALL);
+        });
+    }
+
+    @Test
+    void utcFiltersOnALegacySeriesAreRefused() {
+        legacy(true);
+        assertThatThrownBy(() -> service.getCandles("EURUSD", "H1", Instant.parse("2026-12-01T00:00:00Z"), null, 500))
+                .isInstanceOf(LegacyTimeSeriesException.class);
+        assertThatThrownBy(() -> service.getCandles("EURUSD", "H1", null, Instant.parse("2026-12-01T00:00:00Z"), 500))
+                .isInstanceOf(LegacyTimeSeriesException.class);
+    }
+
+    @Test
+    void utcFiltersOnAConvertedSeriesUseOpenTimeDirectly() {
+        legacy(false);
+        Instant from = Instant.parse("2026-12-07T06:00:00Z");
+        Instant to = Instant.parse("2026-12-07T08:00:00Z");
+        when(candles.findByInstrumentTimeframeAndRange(eq(inst.getId()), eq("H1"), eq(from), eq(to), any()))
+                .thenReturn(List.of(candle("2026-12-07T06:00:00Z", 1_796_630_400L, TimeStatus.UTC_CONVERTED)));
+
+        assertThat(service.getCandles("EURUSD", "H1", from, to, 500)).singleElement()
+                .satisfies(c -> assertThat(c.timeStatus()).isEqualTo(TimeStatus.UTC_CONVERTED));
+    }
+
+    @Test
+    void aMixedResultIsNeverReturned() {
+        legacy(false);
+        when(candles.findLatestByInstrumentAndTimeframe(eq(inst.getId()), eq("H1"), any())).thenReturn(new ArrayList<>(List.of(
+                candle("2026-12-07T06:00:00Z", 1_796_630_400L, TimeStatus.UTC_CONVERTED),
+                candle("2026-12-04T23:00:00Z", 1_796_425_200L, TimeStatus.LEGACY_SERVER_WALL))));
+
+        assertThatThrownBy(() -> service.getCandles("EURUSD", "H1", null, null, 500))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("mixed");
+    }
+}

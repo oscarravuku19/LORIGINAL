@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies import get_connection_manager
-from app.api.routes import candles, health, instruments, ticks, analysis
+from app.api.routes import candles, health, instruments, ticks, analysis, account, execution
 from app.config.logging_config import configure_logging
 from app.config.settings import settings
 
@@ -49,6 +49,8 @@ def create_app() -> FastAPI:
     app.include_router(candles.router)
     app.include_router(ticks.router)
     app.include_router(analysis.router)
+    app.include_router(account.router)
+    app.include_router(execution.router)
 
     @app.on_event("startup")
     async def startup() -> None:
@@ -59,6 +61,7 @@ def create_app() -> FastAPI:
         status = cm.get_status()
         if status.connected:
             logger.info("MT5 connected. Server: %s", status.server)
+            _subscribe_market_watch()
         else:
             logger.warning("MT5 not connected at startup: %s", status.message)
 
@@ -69,6 +72,27 @@ def create_app() -> FastAPI:
         logger.info("LFT Market Data Service stopped.")
 
     return app
+
+
+#: Symbols kept in MT5 Market Watch so the terminal keeps their history current. MT5 only updates history
+#: continuously for selected symbols; others return cached (stale) bars until a request triggers a sync
+#: (observed 2026-12-07 for USDCHF, USDCAD, AUDUSD). Override with LFT_MARKET_WATCH_SYMBOLS (comma list).
+DEFAULT_MARKET_WATCH = "EURUSD,GBPUSD,USDJPY,USDCHF,USDCAD,AUDUSD,NZDUSD,XAUUSD"
+
+
+def _subscribe_market_watch() -> None:
+    """Read-only: mt5.symbol_select(symbol, True) for each configured symbol. Never trades."""
+    import os
+    try:
+        import MetaTrader5 as mt5
+    except ImportError:
+        return
+    for sym in [s.strip() for s in os.environ.get("LFT_MARKET_WATCH_SYMBOLS", DEFAULT_MARKET_WATCH).split(",") if s.strip()]:
+        try:
+            ok = mt5.symbol_select(sym, True)
+            logger.info("Market Watch subscribe %s: %s", sym, "ok" if ok else f"failed {mt5.last_error()}")
+        except Exception as exc:  # non-fatal
+            logger.warning("Market Watch subscribe %s raised %s", sym, exc)
 
 
 app = create_app()

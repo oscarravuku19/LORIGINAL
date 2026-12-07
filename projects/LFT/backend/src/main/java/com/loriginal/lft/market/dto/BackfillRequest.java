@@ -21,11 +21,14 @@ public record BackfillRequest(
         @NotBlank(message = "timeframe is required.")
         String timeframe,
 
-        /** Backfill start date (inclusive). */
+        /** Backfill start, true UTC (inclusive). Must carry an offset, e.g. "2026-11-02T00:00:00Z". */
         @NotNull(message = "from is required.")
         Instant from,
 
-        /** Backfill end date (inclusive). Defaults to now if null. */
+        /**
+         * Backfill end, true UTC (EXCLUSIVE since S4: candles with open time {@code < to}).
+         * Defaults to now if null. Batches are half-open windows that never extend beyond it.
+         */
         Instant to,
 
         /**

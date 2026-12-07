@@ -1,0 +1,167 @@
+import { formatPrice } from '../../utils/format';
+import { formatServerTime, readBrokerWall, type BrokerWallSeconds } from './brokerTime';
+import type { OverlayId, OverlayOrigin, Visibility } from './overlays';
+import type { SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import type { ScanReport } from '../../types/strategy';
+
+export interface DrawingDetail {
+  label: string;
+  value: string;
+}
+
+interface Base {
+  id: string;
+  overlay: OverlayId;
+  origin: OverlayOrigin;
+  title: string;
+  /** Explanation shown in the inspector: why and how LFT drew this object. */
+  details: DrawingDetail[];
+}
+
+/** Price band that starts at `from` and extends to the right edge. */
+export interface ZoneDrawing extends Base {
+  kind: 'zone';
+  low: number;
+  high: number;
+  from: BrokerWallSeconds | null;
+}
+
+export interface MarkerDrawing extends Base {
+  kind: 'marker';
+  time: BrokerWallSeconds;
+  price: number;
+  position: 'above' | 'below';
+}
+
+/**
+ * Future kinds (trendline segments, horizontal levels for SL/TP, boxes for FVG/order blocks)
+ * extend this union. Each new analysis object only needs an adapter from its backend DTO.
+ */
+export type Drawing = ZoneDrawing | MarkerDrawing;
+
+export function srToDrawings(levels: SupportResistanceLevelResponse[], symbol: string, timeframe: string, digits: number): ZoneDrawing[] {
+  return levels.map((l) => {
+    const type = l.levelType === 'SUPPORT' ? 'SUPPORT' : 'RESISTANCE';
+    return {
+      id: `sr-${l.id}`,
+      kind: 'zone',
+      overlay: type === 'SUPPORT' ? 'support' : 'resistance',
+      origin: 'LFT_ANALYSIS',
+      title: `${type} ${formatPrice(l.priceZoneLow, digits)} – ${formatPrice(l.priceZoneHigh, digits)}`,
+      low: l.priceZoneLow,
+      high: l.priceZoneHigh,
+      from: readBrokerWall(l.firstSeenAt),
+      details: [
+        { label: 'Type', value: type },
+        { label: 'Price range', value: `${formatPrice(l.priceZoneLow, digits)} – ${formatPrice(l.priceZoneHigh, digits)}` },
+        { label: 'Touches', value: String(l.touchCount) },
+        { label: 'First detected', value: formatServerTime(readBrokerWall(l.firstSeenAt), false) },
+        { label: 'Last detected', value: formatServerTime(readBrokerWall(l.lastSeenAt), false) },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Status', value: l.active ? 'Active' : 'Inactive' },
+        { label: 'Source analysis', value: `Swing points clustered within 0.3 % · GET /api/v1/analysis/${symbol}/support-resistance` },
+        { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    };
+  });
+}
+
+export function swingsToDrawings(swings: SwingPointResponse[], symbol: string, timeframe: string, digits: number): MarkerDrawing[] {
+  const out: MarkerDrawing[] = [];
+  for (const s of swings) {
+    const time = readBrokerWall(s.candleTime);
+    if (time === null) continue;
+    const high = s.swingType === 'HIGH';
+    out.push({
+      id: `sw-${s.id}`,
+      kind: 'marker',
+      overlay: 'swings',
+      origin: 'LFT_ANALYSIS',
+      title: `Swing ${high ? 'high' : 'low'} ${formatPrice(s.price, digits)}`,
+      time,
+      price: s.price,
+      position: high ? 'above' : 'below',
+      details: [
+        { label: 'Type', value: high ? 'SWING HIGH' : 'SWING LOW' },
+        { label: 'Price', value: formatPrice(s.price, digits) },
+        { label: 'Candle', value: formatServerTime(time, false) },
+        { label: 'Lookback', value: `${s.lookback} candles each side` },
+        { label: 'Confirmed', value: s.confirmed ? 'Yes' : 'No' },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Source analysis', value: `Swing detection · GET /api/v1/analysis/${symbol}/swings` },
+        { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    });
+  }
+  return out;
+}
+
+/**
+ * BUY / SELL candidates from the latest strategy scan, drawn on the signal bar they were computed from.
+ * Only decisions with status CANDIDATE for this symbol and signal timeframe are drawn. These are analysis
+ * output of the strategy engine, never executed trades.
+ */
+export function signalsToDrawings(report: ScanReport | null | undefined, symbol: string, timeframe: string, digits: number): MarkerDrawing[] {
+  const out: MarkerDrawing[] = [];
+  for (const d of report?.results ?? []) {
+    if (d.symbol !== symbol || d.signalTimeframe !== timeframe || d.status !== 'CANDIDATE' || d.direction === 'NONE') continue;
+    const bar = d.candles?.[d.signalTimeframe];
+    const raw = bar?.serverTimeRaw;
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < Date.UTC(2000, 0, 1) / 1000) continue;
+    const time = raw as BrokerWallSeconds;
+    const buy = d.direction === 'BUY';
+    out.push({
+      id: `sig-${d.strategyId}-${d.symbol}-${raw}`,
+      kind: 'marker',
+      overlay: 'signals',
+      origin: 'LFT_STRATEGY',
+      title: `${d.direction} candidate ${formatPrice(d.entryReference, digits)}`,
+      time,
+      price: bar?.close ?? d.entryReference ?? 0,
+      position: buy ? 'below' : 'above',
+      details: [
+        { label: 'Signal', value: `${d.direction} CANDIDATE (not an order)` },
+        { label: 'Strategy', value: `${d.strategyId} v${d.strategyVersion}` },
+        { label: 'Signal candle', value: formatServerTime(time, false) },
+        { label: 'Entry reference', value: formatPrice(d.entryReference, digits) },
+        { label: 'Stop-loss', value: formatPrice(d.stopLoss, digits) },
+        { label: 'Take-profit', value: formatPrice(d.takeProfit, digits) },
+        { label: 'Reward:risk', value: d.riskReward === null ? '—' : d.riskReward.toFixed(2) },
+        { label: 'Checks passed', value: `${d.checks.filter((c) => c.passed).length} / ${d.checks.length}` },
+        { label: 'Evaluated', value: d.evaluatedAt },
+        { label: 'Source', value: `Latest scan · GET /api/v1/strategies/${d.strategyId}/scan/latest` },
+        { label: 'Origin', value: 'LFT strategy (analysis, not a trade)' },
+      ],
+    });
+  }
+  return out;
+}
+
+/**
+ * Resolve a chart click to the drawing under it: a marker on the clicked candle wins
+ * (closest price), otherwise the narrowest zone containing the clicked price.
+ */
+export function pickDrawing(
+  click: { time: number | null; price: number | null },
+  zones: readonly ZoneDrawing[],
+  markers: readonly MarkerDrawing[],
+): Drawing | null {
+  if (click.time !== null) {
+    const onBar = markers.filter((m) => m.time === click.time);
+    if (onBar.length) {
+      const p = click.price;
+      return p === null ? onBar[0]! : [...onBar].sort((a, b) => Math.abs(a.price - p) - Math.abs(b.price - p))[0]!;
+    }
+  }
+  if (click.price !== null) {
+    const p = click.price;
+    const hits = zones.filter((z) => p >= z.low && p <= z.high && (z.from === null || click.time === null || click.time >= z.from));
+    if (hits.length) return [...hits].sort((a, b) => a.high - a.low - (b.high - b.low))[0]!;
+  }
+  return null;
+}
+
+/** Presentation filter. The input array is never modified. */
+export function visibleDrawings<T extends Drawing>(drawings: readonly T[], visibility: Visibility): T[] {
+  return drawings.filter((d) => visibility[d.overlay]);
+}

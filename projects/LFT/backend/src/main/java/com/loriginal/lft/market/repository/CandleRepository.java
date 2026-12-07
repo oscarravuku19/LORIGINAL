@@ -1,12 +1,14 @@
 package com.loriginal.lft.market.repository;
 
 import com.loriginal.lft.market.entity.Candle;
+import com.loriginal.lft.market.entity.TimeStatus;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -63,8 +65,37 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
             @Param("brokerInstrumentId") UUID brokerInstrumentId,
             @Param("timeframe") String timeframe);
 
-    boolean existsByBrokerInstrumentIdAndTimeframeAndOpenTime(
-            UUID brokerInstrumentId, String timeframe, Instant openTime);
-
     long countByInstrumentIdAndTimeframe(UUID instrumentId, String timeframe);
+
+    // ── S4: raw broker time and timestamp convention ─────────────────────────
+
+    /** Latest stored raw broker time of a series. Incremental ingestion resumes after it. */
+    @Query("""
+            SELECT MAX(c.serverTimeRaw) FROM Candle c
+            WHERE c.brokerInstrument.id = :brokerInstrumentId
+              AND c.timeframe = :timeframe
+            """)
+    Optional<Long> findMaxServerTimeRaw(
+            @Param("brokerInstrumentId") UUID brokerInstrumentId,
+            @Param("timeframe") String timeframe);
+
+    /** Stored candles of a series with the given raw times (duplicate / conflict detection). */
+    @Query("""
+            SELECT c FROM Candle c
+            WHERE c.brokerInstrument.id = :brokerInstrumentId
+              AND c.timeframe = :timeframe
+              AND c.serverTimeRaw IN :raws
+            """)
+    List<Candle> findByServerTimeRaws(
+            @Param("brokerInstrumentId") UUID brokerInstrumentId,
+            @Param("timeframe") String timeframe,
+            @Param("raws") Collection<Long> raws);
+
+    /** True if the broker series holds rows with this convention (used to block mixing). */
+    boolean existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(
+            UUID brokerInstrumentId, String timeframe, TimeStatus timeStatus);
+
+    /** True if the canonical instrument series holds rows with this convention. */
+    boolean existsByInstrumentIdAndTimeframeAndTimeStatus(
+            UUID instrumentId, String timeframe, TimeStatus timeStatus);
 }

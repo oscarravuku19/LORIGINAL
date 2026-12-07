@@ -145,6 +145,7 @@ public class BackfillService {
                                 + "Call POST /api/v1/market/instruments/sync first."));
 
         assertNoRunningJob();
+        candleService.assertWritable(bi, request.timeframe()); // refuse legacy series before creating a job
 
         Instant to        = request.to() != null ? request.to() : Instant.now();
         int     batchSize = request.batchSize() != null
@@ -217,19 +218,28 @@ public class BackfillService {
                     return;
                 }
 
-                Instant batchTo = cursor.plusSeconds(stepSeconds);
-                if (batchTo.isAfter(rangeEnd)) batchTo = rangeEnd;
+                Instant batchTo = nextBatchEnd(cursor, stepSeconds, rangeEnd);
 
-                IngestResult result = candleService.ingestCandles(
-                        brokerName, brokerSymbol, timeframe, cursor, batchSize);
+                // D12: bounded half-open UTC window [cursor, batchTo), read forward.
+                IngestResult result = candleService.ingestWindow(
+                        brokerName, brokerSymbol, timeframe, cursor, batchTo);
 
                 totalFetched   += result.candlesFetched();
                 totalPersisted += result.candlesPersisted();
                 batches++;
 
-                log.info("Backfill batch {}: id={} fetched={} persisted={} window=[{}, {}]",
-                        batches, jobId, result.candlesFetched(), result.candlesPersisted(),
-                        cursor, batchTo);
+                log.info("Backfill batch {}: id={} fetched={} persisted={} duplicates={} skippedCurrent={}"
+                                + " rejected={} conflicts={} window=[{}, {})",
+                        batches, jobId, result.candlesFetched(), result.candlesPersisted(), result.duplicates(),
+                        result.skippedCurrentBar(), result.rejected(), result.conflicts(), cursor, batchTo);
+
+                if (result.conflicts() > 0) {
+                    // Do not advance past a window with conflicting data; an operator must review it.
+                    progressService.saveBatchProgress(jobId, cursor, totalFetched, totalPersisted, batches);
+                    progressService.markFailed(jobId, result.conflicts() + " candles in window [" + cursor + ", "
+                            + batchTo + ") conflict with stored values and were not overwritten. See logs.");
+                    return;
+                }
 
                 cursor = batchTo;
                 progressService.saveBatchProgress(jobId, cursor, totalFetched, totalPersisted, batches);
@@ -256,6 +266,12 @@ public class BackfillService {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** End of the batch starting at {@code cursor}: one step later, never beyond {@code rangeEnd}. */
+    static Instant nextBatchEnd(Instant cursor, long stepSeconds, Instant rangeEnd) {
+        Instant end = cursor.plusSeconds(stepSeconds);
+        return end.isAfter(rangeEnd) ? rangeEnd : end;
+    }
 
     private void assertNoRunningJob() {
         jobRepository.findFirstByStatus(Status.RUNNING).ifPresent(r -> {

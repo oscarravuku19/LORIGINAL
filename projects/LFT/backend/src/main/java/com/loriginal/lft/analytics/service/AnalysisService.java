@@ -18,7 +18,9 @@ import com.loriginal.lft.analytics.repository.MarketClassificationRepository;
 import com.loriginal.lft.analytics.repository.SupportResistanceLevelRepository;
 import com.loriginal.lft.analytics.repository.SwingPointRepository;
 import com.loriginal.lft.market.entity.Instrument;
+import com.loriginal.lft.market.entity.TimeStatus;
 import com.loriginal.lft.market.entity.Timeframe;
+import com.loriginal.lft.market.service.LegacyTimeSeriesException;
 import com.loriginal.lft.market.repository.CandleRepository;
 import com.loriginal.lft.market.repository.InstrumentRepository;
 import org.slf4j.Logger;
@@ -98,6 +100,15 @@ public class AnalysisService {
         Instrument instrument = instrumentRepository.findBySymbol(request.symbol().toUpperCase())
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Unknown instrument: " + request.symbol()));
+
+        // C8 (S4): from/to are true UTC; on a legacy wall-clock series they would select the wrong bars.
+        if ((request.from() != null || request.to() != null)
+                && candleRepository.existsByInstrumentIdAndTimeframeAndTimeStatus(
+                        instrument.getId(), request.timeframe().toUpperCase(), TimeStatus.LEGACY_SERVER_WALL)) {
+            throw new LegacyTimeSeriesException(instrument.getSymbol() + " " + request.timeframe().toUpperCase()
+                    + " is stored in legacy broker server wall-clock time; UTC from/to analysis windows are"
+                    + " unavailable until the S5 correction.");
+        }
 
         int limit = resolveLimit(request.limit());
         Instant to = request.to() != null ? request.to() : Instant.now();

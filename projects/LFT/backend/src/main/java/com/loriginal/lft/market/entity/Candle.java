@@ -2,6 +2,8 @@ package com.loriginal.lft.market.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
@@ -19,7 +21,9 @@ import java.util.UUID;
  * {@code (broker_instrument_id, timeframe, open_time)}. Validation
  * constraints on OHLC relationships are also enforced at the database level.</p>
  *
- * <p>All timestamps are stored in UTC.</p>
+ * <p>Timestamp convention (V9/S4): {@code serverTimeRaw} is the authoritative MT5 broker value.
+ * {@code openTime} is true UTC only when {@code timeStatus} is {@link TimeStatus#UTC_CONVERTED};
+ * {@link TimeStatus#LEGACY_SERVER_WALL} rows carry the server wall clock labelled UTC until S5.</p>
  */
 @Entity
 @Table(name = "candles", schema = "market")
@@ -67,6 +71,18 @@ public class Candle {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    /** MT5 bar time as returned by the broker (server wall-clock seconds). Never changed after insert. */
+    @Column(name = "server_time_raw", nullable = false, updatable = false)
+    private Long serverTimeRaw;
+
+    /** Broker time rule used to derive {@code openTime}; null for legacy rows. */
+    @Column(name = "tz_rule_id", length = 64)
+    private String tzRuleId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "time_status", nullable = false, length = 32)
+    private TimeStatus timeStatus;
+
     public Candle() {}
 
     // ── Accessors ────────────────────────────────────────────────────────────
@@ -109,4 +125,13 @@ public class Candle {
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+
+    public Long getServerTimeRaw() { return serverTimeRaw; }
+    public void setServerTimeRaw(Long serverTimeRaw) { this.serverTimeRaw = serverTimeRaw; }
+
+    public String getTzRuleId() { return tzRuleId; }
+    public void setTzRuleId(String tzRuleId) { this.tzRuleId = tzRuleId; }
+
+    public TimeStatus getTimeStatus() { return timeStatus; }
+    public void setTimeStatus(TimeStatus timeStatus) { this.timeStatus = timeStatus; }
 }

@@ -1,0 +1,82 @@
+@import 'tailwindcss';
+
+/* ── LFT design tokens ─────────────────────────────────────────────────────
+   Dark-only institutional palette. Neutral charcoal surfaces, one restrained
+   accent (teal), and four status hues tuned for contrast on dark surfaces. */
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, monospace;
+
+  --color-ink-950: #0a0b0d;
+  --color-ink-900: #0f1114;
+  --color-ink-850: #13161a;
+  --color-ink-800: #181b20;
+  --color-ink-750: #1d2127;
+  --color-ink-700: #252a31;
+  --color-ink-600: #323840;
+  --color-ink-500: #4a525c;
+  --color-ink-400: #6b7480;
+  --color-ink-300: #8f98a3;
+  --color-ink-200: #b7bec6;
+  --color-ink-100: #dde2e7;
+  --color-ink-50: #f1f3f5;
+
+  --color-accent-500: #4fb0a1;
+  --color-accent-400: #6cc4b6;
+  --color-accent-600: #3a8f82;
+
+  --color-up-500: #3fb27f;
+  --color-up-400: #5cc694;
+  --color-down-500: #e05561;
+  --color-down-400: #ea7680;
+  --color-warn-500: #d9a440;
+  --color-warn-400: #e6b960;
+  --color-info-500: #5b8def;
+  --color-info-400: #7ea6f3;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: 'tnum' 1, 'cv11' 1;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent-500);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent-500) 35%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-600) transparent;
+  }
+}
+
+@layer components {
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .label-caps {
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-ink-400);
+    font-weight: 600;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
