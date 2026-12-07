@@ -196,6 +196,7 @@ class AccountService:
             spread_points=_int(g("spread")),
             trade_mode=SYMBOL_TRADE_MODE.get(_int(g("trade_mode"))),
             filling_mode=filling,
+            filling_mode_flags=fm,
             bid=dec(bid, digits) if bid is not None and tick is not None else None,
             ask=dec(ask, digits) if ask is not None and tick is not None else None,
             tick_time_msc=msc if msc else None,
