@@ -29,7 +29,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = {AuthController.class, AccountController.class})
+@WebMvcTest(controllers = AuthController.class)
 @Import({SecurityConfig.class, PasswordConfig.class, JwtService.class})
 @ActiveProfiles("test")
 class AuthControllerTest {
