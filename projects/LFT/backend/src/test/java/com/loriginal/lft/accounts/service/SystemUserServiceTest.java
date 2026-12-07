@@ -62,8 +62,8 @@ class SystemUserServiceTest {
 
     @Test
     void shouldRejectPasswordExceedingBcryptByteLimit() {
-        // 25 × 3-byte UTF-8 chars = 75 bytes, exceeds 72-byte BCrypt limit
-        String longMultibytePassword = "é".repeat(25);
+        // 25 × 3-byte UTF-8 euro signs = 75 bytes, exceeds 72-byte BCrypt limit
+        String longMultibytePassword = "€".repeat(25);
         when(userRepository.existsByEmail("test@example.com")).thenReturn(false);
 
         assertThrows(IllegalArgumentException.class,
