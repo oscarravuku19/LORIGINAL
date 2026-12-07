@@ -57,6 +57,9 @@ class BacktestLiveEvidenceTest {
         Instant from = Instant.parse(env("LFT_BACKTEST_FROM", "2024-01-01T00:00:00Z"));
         Instant to = Instant.parse(env("LFT_BACKTEST_TO", "2026-12-01T00:00:00Z"));
         Path out = Path.of(env("LFT_BACKTEST_OUT", System.getProperty("java.io.tmpdir")));
+        boolean allowApproximateSpecs = Boolean.parseBoolean(env("LFT_BACKTEST_ALLOW_APPROXIMATE_SPECS", "false"));
+        BigDecimal commissionPerLotPerSide = new BigDecimal(env("LFT_BACKTEST_COMMISSION_PER_LOT_PER_SIDE", "0"));
+        BigDecimal slippagePoints = new BigDecimal(env("LFT_BACKTEST_SLIPPAGE_POINTS", "1"));
 
         MarketDataClient market = new MarketDataClient(url, 3000, 180_000);
         AnalyticsClient analytics = new AnalyticsClient(url, 3000, 600_000);
@@ -74,23 +77,27 @@ class BacktestLiveEvidenceTest {
             if (live != null) {
                 specs.put(s, live);
                 specSources.put(s, "LIVE Python GET /symbols/" + s + "/spec");
-            } else {
+            } else if (allowApproximateSpecs) {
                 BigDecimal price = lastClose(market, s);
                 specs.put(s, fixedSpec(s, price));
                 specSources.put(s, fixedNote(s, price));
+            } else {
+                throw new IllegalStateException("Live MT5 specification is unavailable or incomplete for " + s
+                        + ". Refusing approximate defaults. Set LFT_BACKTEST_ALLOW_APPROXIMATE_SPECS=true only for an exploratory run.");
             }
         }
 
         StringBuilder md = new StringBuilder();
         md.append("# Real-data BACKTEST evidence (historical simulation, NOT live/demo performance, NOT proof of profitability)\n\n");
         md.append("window requested: ").append(from).append(" .. ").append(to).append("; strategy trend-pullback-v1 defaults; risk engine DefaultRiskEngine(RiskParameters.defaults()); ")
-                .append("spreadMode BAR, slippage 1 point, commission 0, initial balance 10000 USD, one account per row\n\n");
+                .append("spreadMode BAR (historical MT5 bar spread), slippage ").append(slippagePoints).append(" points, commission ")
+                .append(commissionPerLotPerSide).append(" per lot per side, swap NOT MODELLED, initial balance 10000 USD, one account per row\\n\\n");
         md.append("| symbol | trades | win % | PF | net % | net USD | maxDD % (closed) | maxDD % (MtM) | H1 coverage | H4 coverage | candidates | risk rejected | sample |\n");
         md.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         int reports = 0;
         List<String> errors = new ArrayList<>();
         for (String s : symbols) {
-            BacktestParams p = params(List.of(s), from, to);
+            BacktestParams p = params(List.of(s), from, to, commissionPerLotPerSide, slippagePoints);
             try {
                 BacktestReport r = engine.run("live-" + s, Instant.now(), p, strategy, Map.of(s, specs.get(s)), specSources.get(s));
                 Files.writeString(out.resolve("backtest_" + s + ".json"), mapper.writeValueAsString(r));
@@ -102,7 +109,7 @@ class BacktestLiveEvidenceTest {
             }
         }
         if (reports > 1) {
-            BacktestParams p = params(symbols, from, to);
+            BacktestParams p = params(symbols, from, to, commissionPerLotPerSide, slippagePoints);
             try {
                 BacktestReport r = engine.run("live-ALL", Instant.now(), p, strategy, specs, "mixed: see specSources");
                 Files.writeString(out.resolve("backtest_ALL.json"), mapper.writeValueAsString(r));
@@ -118,9 +125,10 @@ class BacktestLiveEvidenceTest {
         assertThat(reports).as("at least one symbol must produce a report; see backtest_summary.md").isGreaterThan(0);
     }
 
-    private static BacktestParams params(List<String> symbols, Instant from, Instant to) {
+    private static BacktestParams params(List<String> symbols, Instant from, Instant to, BigDecimal commissionPerLotPerSide,
+                                         BigDecimal slippagePoints) {
         return new BacktestParams(TrendPullbackStrategy.ID, symbols, from, to, new BigDecimal("10000"), "USD", SpreadMode.BAR, null,
-                BigDecimal.ONE, BigDecimal.ZERO, null, 300);
+                slippagePoints, commissionPerLotPerSide, null, 300);
     }
 
     private static String row(String label, BacktestReport r) {
@@ -146,11 +154,17 @@ class BacktestLiveEvidenceTest {
                     HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) return null;
             SymbolSpec s = mapper.readValue(resp.body(), SymbolSpec.class);
-            return s.point() != null && s.tradeTickSize() != null && s.tradeTickValue() != null && s.volumeMin() != null
-                    && s.volumeMax() != null && s.volumeStep() != null && s.tradeMode() != null && s.stopsLevel() != null ? s : null;
+            return positive(s.point()) && positive(s.tradeTickSize()) && positive(s.tradeTickValue())
+                    && positive(s.tradeContractSize()) && positive(s.volumeMin()) && positive(s.volumeMax())
+                    && positive(s.volumeStep()) && s.tradeMode() != null && s.stopsLevel() != null
+                    && s.currencyBase() != null && s.currencyProfit() != null ? s : null;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static boolean positive(BigDecimal value) {
+        return value != null && value.signum() > 0;
     }
 
     private static BigDecimal lastClose(MarketDataClient market, String symbol) {
