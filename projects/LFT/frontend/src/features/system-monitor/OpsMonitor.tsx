@@ -9,7 +9,10 @@ import { ageOf, formatUtc } from '../../utils/format';
 import { statusTone } from '../../utils/formatOps';
 import type { DataHealthRow, MonitorComponent } from '../../types/ops';
 
-const NAMES: Record<string, string> = { java: 'Java backend', python: 'Python service', mt5: 'MT5', database: 'Database', db: 'Database', scanner: 'Scanner' };
+const NAMES: Record<string, string> = {
+  java: 'Java backend', 'java-backend': 'Java backend', python: 'Python service', 'python-service': 'Python service',
+  mt5: 'MT5', database: 'Database', db: 'Database', scanner: 'Scanner', 'kill-switch': 'Kill switch', execution: 'Execution',
+};
 
 /** LFT operations monitor (GET /api/v1/system/monitor) and per-instrument data freshness (GET /api/v1/market/data-health). */
 export function OpsMonitor() {
@@ -46,6 +49,7 @@ export function OpsMonitor() {
               <dl>
                 <KeyValue k="Scanner" v={m.scanner ? (m.scanner.running ? 'Running' : m.scanner.enabled === false ? 'Disabled' : 'Idle') : 'Not reported'} />
                 <KeyValue k="Last successful scan" v={m.lastSuccessfulScanAt ? `${formatUtc(m.lastSuccessfulScanAt, true)} · ${ageOf(m.lastSuccessfulScanAt)} ago` : 'Not reported'} mono />
+                <KeyValue k="Trading ready" v={m.tradingReady ? 'Yes' : 'No — execution is disabled or blocked'} />
               </dl>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Messages title="Errors" tone="down" items={m.errors} />

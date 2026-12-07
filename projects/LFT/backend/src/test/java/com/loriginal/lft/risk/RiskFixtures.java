@@ -142,19 +142,25 @@ final class RiskFixtures {
         }
     }
 
-    static TradeIntent intent(String symbol, TradeIntent.Side side, String ref, String sl, String tp) {
+    /** Intent with strategy preparation hints (reward:risk target and maximum stop distance). */
+    static TradeIntent intent(String symbol, TradeIntent.Side side, String ref, String sl, String tp, String rr, String maxStop) {
         return new TradeIntent("trend-pullback-v1", "1", "cand-1", symbol, side, ref == null ? null : d(ref),
-                sl == null ? null : d(sl), tp == null ? null : d(tp), NOW.minusSeconds(60));
+                sl == null ? null : d(sl), tp == null ? null : d(tp), NOW.minusSeconds(60),
+                rr == null ? null : d(rr), maxStop == null ? null : d(maxStop));
     }
 
-    /** EURUSD BUY at ask 1.10010, stop 200 ticks away, target 400 ticks away (R:R 2.0). */
+    static TradeIntent intent(String symbol, TradeIntent.Side side, String ref, String sl, String tp) {
+        return intent(symbol, side, ref, sl, tp, null, null);
+    }
+
+    /** EURUSD BUY at ask 1.10010, stop 200 ticks away, target 400 ticks away (R:R 2.0), hints included. */
     static TradeIntent buy() {
-        return intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.09810", "1.10410");
+        return intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.09810", "1.10410", "2.0", "0.00210");
     }
 
-    /** EURUSD SELL at bid 1.10000, stop 200 ticks away, target 400 ticks away (R:R 2.0). */
+    /** EURUSD SELL at bid 1.10000, stop 200 ticks away, target 400 ticks away (R:R 2.0), hints included. */
     static TradeIntent sell() {
-        return intent("EURUSD", TradeIntent.Side.SELL, "1.10000", "1.10200", "1.09600");
+        return intent("EURUSD", TradeIntent.Side.SELL, "1.10000", "1.10200", "1.09600", "2.0", "0.00210");
     }
 
     static RiskParameters params(List<String> sessions, boolean weekend, List<String> currencies) {

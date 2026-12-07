@@ -3,8 +3,16 @@ package com.loriginal.lft.risk;
 import com.loriginal.lft.risk.api.TradeIntent;
 import com.loriginal.lft.strategies.engine.StrategyDecision;
 
+import java.math.BigDecimal;
+import java.util.Map;
+
 /** Adapter from a strategy CANDIDATE to a {@link TradeIntent}. */
 public final class TradeIntents {
+
+    /** Indicator key under which a strategy publishes its reward:risk multiple. */
+    public static final String REWARD_RISK_TARGET_KEY = "risk.reward_risk_target";
+    /** Indicator key under which a strategy publishes its widest acceptable stop distance (price units). */
+    public static final String MAX_STOP_DISTANCE_KEY = "risk.max_stop_distance";
 
     private TradeIntents() {
     }
@@ -35,7 +43,9 @@ public final class TradeIntents {
         if (signal == null || signal.closeTimeUtc() == null) {
             throw new IllegalArgumentException("Candidate has no " + d.signalTimeframe() + " candle close time");
         }
+        Map<String, BigDecimal> ind = d.indicators() == null ? Map.of() : d.indicators();
         return new TradeIntent(d.strategyId(), d.strategyVersion(), candidateRef, d.symbol(), side,
-                d.entryReference(), d.stopLoss(), d.takeProfit(), signal.closeTimeUtc());
+                d.entryReference(), d.stopLoss(), d.takeProfit(), signal.closeTimeUtc(),
+                ind.get(REWARD_RISK_TARGET_KEY), ind.get(MAX_STOP_DISTANCE_KEY));
     }
 }

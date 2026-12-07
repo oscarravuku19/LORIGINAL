@@ -35,6 +35,66 @@ public final class RiskMath {
         return s != null && s.tradeTickValueLoss() == null && s.tradeTickValue() != null;
     }
 
+    /** Relative tolerance between the fallback {@code trade_tick_value} and the value implied by the spec. */
+    static final BigDecimal FALLBACK_TOLERANCE = new BigDecimal("0.02");
+
+    /**
+     * Null when the loss tick value can be trusted. When {@code trade_tick_value_loss} is absent the fallback
+     * {@code trade_tick_value} is accepted only if it agrees (within 2 %) with the value implied by the contract:
+     * {@code tick_size x contract_size} when the profit currency is the account currency, or
+     * {@code tick_size x contract_size / mid} when the base currency is the account currency. Any other instrument
+     * (cross rates, unknown account currency) cannot be validated and is rejected.
+     */
+    public static String tickValueFallbackProblem(SymbolSpec s, String accountCurrency) {
+        if (s == null || s.tradeTickValueLoss() != null) {
+            return null;
+        }
+        if (s.tradeTickValue() == null || s.tradeTickValue().signum() <= 0) {
+            return "trade_tick_value_loss absent and trade_tick_value missing";
+        }
+        if (s.tradeContractSize() == null || s.tradeContractSize().signum() <= 0 || s.tradeTickSize() == null
+                || s.tradeTickSize().signum() <= 0) {
+            return "trade_tick_value_loss absent; fallback trade_tick_value cannot be validated (contract/tick size missing)";
+        }
+        if (blank(accountCurrency) || blank(s.currencyProfit()) || blank(s.currencyBase())) {
+            return "trade_tick_value_loss absent; fallback cannot be validated (currency unknown)";
+        }
+        String acc = accountCurrency.trim().toUpperCase();
+        BigDecimal expected;
+        if (acc.equals(s.currencyProfit().trim().toUpperCase())) {
+            expected = s.tradeTickSize().multiply(s.tradeContractSize());
+        } else if (acc.equals(s.currencyBase().trim().toUpperCase()) && s.bid() != null && s.ask() != null
+                && s.bid().signum() > 0 && s.ask().signum() > 0) {
+            BigDecimal mid = s.bid().add(s.ask()).divide(BigDecimal.valueOf(2), SCALE, RoundingMode.HALF_EVEN);
+            expected = s.tradeTickSize().multiply(s.tradeContractSize()).divide(mid, SCALE, RoundingMode.HALF_EVEN);
+        } else {
+            return "trade_tick_value_loss absent; fallback trade_tick_value cannot be validated for " + s.symbol()
+                    + " (neither currency_profit nor currency_base is the account currency " + acc + ")";
+        }
+        BigDecimal diff = s.tradeTickValue().subtract(expected).abs();
+        if (diff.compareTo(expected.multiply(FALLBACK_TOLERANCE)) > 0) {
+            return "trade_tick_value_loss absent; fallback trade_tick_value " + fmt(s.tradeTickValue()) + " disagrees with the implied "
+                    + fmt(expected.setScale(6, RoundingMode.HALF_EVEN)) + " by more than 2 %";
+        }
+        return null;
+    }
+
+    /**
+     * Account-currency value of one unit of the instrument's profit currency, implied by the spec:
+     * tick_value / (tick_size x contract_size). Null when it cannot be derived.
+     */
+    public static BigDecimal profitCurrencyToAccount(SymbolSpec s) {
+        if (s == null || s.tradeTickSize() == null || s.tradeTickSize().signum() <= 0 || s.tradeContractSize() == null
+                || s.tradeContractSize().signum() <= 0) {
+            return null;
+        }
+        BigDecimal tv = s.tradeTickValue() != null && s.tradeTickValue().signum() > 0 ? s.tradeTickValue() : tickValueLoss(s);
+        if (tv == null) {
+            return null;
+        }
+        return tv.divide(s.tradeTickSize().multiply(s.tradeContractSize()), 12, RoundingMode.HALF_EVEN);
+    }
+
     /** Why the spec cannot be used to value risk, or null when it can. */
     public static String riskSpecProblem(SymbolSpec s) {
         if (s == null) {

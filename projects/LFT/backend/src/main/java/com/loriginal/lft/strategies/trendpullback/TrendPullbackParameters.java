@@ -1,5 +1,6 @@
 package com.loriginal.lft.strategies.trendpullback;
 
+import com.loriginal.lft.strategies.data.LiveMarketSnapshotProvider;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -49,13 +50,21 @@ public record TrendPullbackParameters(
 ) {
 
     public TrendPullbackParameters {
+        Long trendSeconds = trendTimeframe == null ? null : LiveMarketSnapshotProvider.TF_SECONDS.get(trendTimeframe);
+        Long signalSeconds = signalTimeframe == null ? null : LiveMarketSnapshotProvider.TF_SECONDS.get(signalTimeframe);
+        require(trendSeconds != null, "trendTimeframe '" + trendTimeframe + "' is not a supported timeframe "
+                + LiveMarketSnapshotProvider.TF_SECONDS.keySet());
+        require(signalSeconds != null, "signalTimeframe '" + signalTimeframe + "' is not a supported timeframe "
+                + LiveMarketSnapshotProvider.TF_SECONDS.keySet());
+        require(trendSeconds > signalSeconds, "trendTimeframe must be a higher timeframe than signalTimeframe");
         require(trendFastEma >= 2 && trendFastEma < trendSlowEma, "trendFastEma must be >= 2 and < trendSlowEma");
         require(trendSlopeBars >= 1, "trendSlopeBars must be >= 1");
         require(pullbackEma >= 2, "pullbackEma must be >= 2");
-        require(pullbackLookbackBars >= 1, "pullbackLookbackBars must be >= 1");
+        // the confirmation bar is the latest bar; the pullback episode must end in an earlier bar of the window
+        require(pullbackLookbackBars >= 2 && pullbackLookbackBars <= 50, "pullbackLookbackBars must be within 2..50");
         require(rsiPeriod >= 2 && atrPeriod >= 1, "rsiPeriod must be >= 2 and atrPeriod >= 1");
         require(nonNegative(pullbackToleranceAtr) && nonNegative(stopBufferAtr), "ATR tolerances must be >= 0");
-        require(positive(minStopAtr) && maxStopAtr.compareTo(minStopAtr) >= 0, "need 0 < minStopAtr <= maxStopAtr");
+        require(positive(minStopAtr) && maxStopAtr != null && maxStopAtr.compareTo(minStopAtr) >= 0, "need 0 < minStopAtr <= maxStopAtr");
         require(positive(rewardRiskRatio), "rewardRiskRatio must be > 0");
         require(inRsi(rsiBuyMin) && inRsi(rsiBuyMax) && rsiBuyMin.compareTo(rsiBuyMax) <= 0, "invalid BUY RSI range");
         require(inRsi(rsiSellMin) && inRsi(rsiSellMax) && rsiSellMin.compareTo(rsiSellMax) <= 0, "invalid SELL RSI range");

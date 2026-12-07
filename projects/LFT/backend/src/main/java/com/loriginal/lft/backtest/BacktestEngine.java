@@ -11,6 +11,8 @@ import com.loriginal.lft.backtest.BacktestReport.TradeRecord;
 import com.loriginal.lft.broker.BrokerAccount;
 import com.loriginal.lft.broker.BrokerPosition;
 import com.loriginal.lft.broker.SymbolSpec;
+import com.loriginal.lft.risk.DefaultRiskEngine;
+import com.loriginal.lft.risk.TradeIntentPreparer;
 import com.loriginal.lft.risk.api.RiskContext;
 import com.loriginal.lft.risk.api.RiskDecision;
 import com.loriginal.lft.risk.api.RiskDecision.RiskCheck;
@@ -83,22 +85,34 @@ public class BacktestEngine {
             "Slippage (points) is adverse on entry, on stop-loss fills and on time-based market exits; take-profit fills are exact. A stop gapped through is filled at the bar open (no extra slippage).",
             "Exit time: gap exits carry the bar open time, intrabar and time-based exits carry the bar close time (the true intrabar time is unknown). Month statistics use the exit time, session statistics the entry time.",
             "Commission = commissionPerLotPerSide x volume x 2, charged when the trade closes.",
+            "Trade preparation (when the risk engine is DefaultRiskEngine): the strategy take-profit is recomputed from the simulated executable entry (BUY ask = next open + spread, SELL bid = next open) by TradeIntentPreparer, exactly as live; deviation and maximum stop are re-checked there and by the risk engine. Rejections are reported with stage PREPARATION.",
+            "Swap: when swapPerLotPerNight is supplied, each weekday 21:00 UTC rollover crossed while open charges that amount per lot (Wednesday counts 3 nights); the rates are constants (ASSUMED), real swaps change over time. Without rates swap is NOT MODELLED and the cost data is incomplete.",
+            "Broker stop level: the risk engine rejects SL/TP closer than stops_level points to the simulated quote; freeze level is not modelled.",
             "Profit = price difference / trade_tick_size x trade_tick_value (profit or loss variant) x volume, using the spec snapshot in this report. Tick values of cross-currency instruments are constants taken from that snapshot; the real value drifts with the exchange rate, so money amounts of instruments whose profit currency is not the account currency are approximate (risk-based sizing and R multiples use the same constants and stay self-consistent).",
-            "No swap, no margin / margin-call model, no partial fills, no requotes, no stop-level/freeze-level behaviour, no trading-hours check beyond the risk engine's session rules.",
+            "No margin / margin-call model, no partial fills, no requotes, no freeze-level behaviour, no trading-hours check beyond the risk engine's session rules.",
             "One shared simulated account (marked DEMO so the risk engine's account checks apply) across all symbols; pending (approved but not yet filled) trades count as open positions for the risk checks.",
             "Positions still open after the last bar are closed at that bar's close (exitReason END_OF_DATA).",
             "Indicators are computed once per series (see class documentation): values differ slightly from the live 300/200-bar window because of EMA/RSI/ATR seeding.",
             "R multiple = net P/L / the risk amount planned by the risk engine for that trade.",
+            "MtM drawdown is measured on equity marked at every signal-bar close minus commission; accrued swap is not included in the mark.",
+            "Peak-drawdown rule: once the peak drawdown limit is hit the risk engine rejects everything (the shared account stops trading); the summary lists 'peak-drawdown' as the dominant rejection reason.",
             "Percent drawdown = drawdown / running peak equity. 'mtm' drawdown is measured on equity marked to market at every signal-bar close; the other drawdown on the closed-trade equity curve.");
 
     private final HistoricalBarSource source;
     private final IndicatorProvider indicators;
     private final RiskEngine riskEngine;
+    private final TradeIntentPreparer preparer;
 
+    /** Uses the live trade preparation when {@code riskEngine} is a {@link DefaultRiskEngine}; none otherwise (test stubs). */
     public BacktestEngine(HistoricalBarSource source, IndicatorProvider indicators, RiskEngine riskEngine) {
+        this(source, indicators, riskEngine, riskEngine instanceof DefaultRiskEngine d ? new TradeIntentPreparer(d.parameters()) : null);
+    }
+
+    public BacktestEngine(HistoricalBarSource source, IndicatorProvider indicators, RiskEngine riskEngine, TradeIntentPreparer preparer) {
         this.source = source;
         this.indicators = indicators;
         this.riskEngine = riskEngine;
+        this.preparer = preparer;
     }
 
     /**
@@ -225,6 +239,8 @@ public class BacktestEngine {
         final int entryIdx;
         final RiskSummary risk;
         int barsHeld;
+        BigDecimal spreadCost = BigDecimal.ZERO;
+        BigDecimal slippageCost = BigDecimal.ZERO;
 
         Position(int ticket, boolean buy, BigDecimal volume, BigDecimal entry, BigDecimal sl, BigDecimal tp, BigDecimal plannedRisk,
                  Instant signalClose, Instant entryTime, int entryIdx, RiskSummary risk) {
@@ -297,6 +313,7 @@ public class BacktestEngine {
         int ticketSeq = 0;
 
         int evaluated, candidates, noTrade, dataNotValid, errors, riskApproved, riskRejected, noNextBar, fillOutside, endOfData;
+        int preparationRejected;
 
         Run(String runId, Instant createdAt, BacktestParams p, Strategy strategy, Map<String, SymbolSpec> specs, String specSource) {
             this.runId = runId;
@@ -514,7 +531,29 @@ public class BacktestEngine {
                             .multiply(tickValue(st.spec, false), MC).multiply(rd.volume(), MC);
             Position pos = new Position(++ticketSeq, buy, rd.volume(), entry, in.stopLoss(), in.takeProfit(),
                     planned.setScale(4, RoundingMode.HALF_EVEN), pd.signalClose(), bar.openTimeUtc(), idx, summarise(rd));
+            if (buy) pos.spreadCost = priceCost(st.spec, spPts.multiply(point), rd.volume());
+            pos.slippageCost = priceCost(st.spec, slip, rd.volume());
             st.open.add(pos);
+        }
+
+        /** Account-currency cost of an adverse price move of {@code distance} for {@code volume} lots. */
+        BigDecimal priceCost(SymbolSpec spec, BigDecimal distance, BigDecimal volume) {
+            if (distance.signum() == 0) return BigDecimal.ZERO;
+            return distance.divide(spec.tradeTickSize(), MC).multiply(tickValue(spec, false), MC).multiply(volume, MC)
+                    .setScale(2, RoundingMode.HALF_EVEN);
+        }
+
+        /** Rollover nights (21:00 UTC Mon-Fri, Wednesday = 3) in (entry, exit]. */
+        int swapNights(Instant entry, Instant exit) {
+            int nights = 0;
+            LocalDate end = exit.atZone(ZoneOffset.UTC).toLocalDate();
+            for (LocalDate d = entry.atZone(ZoneOffset.UTC).toLocalDate(); !d.isAfter(end); d = d.plusDays(1)) {
+                DayOfWeek dow = d.getDayOfWeek();
+                if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) continue;
+                Instant roll = d.atTime(21, 0).toInstant(ZoneOffset.UTC);
+                if (roll.isAfter(entry) && !roll.isAfter(exit)) nights += dow == DayOfWeek.WEDNESDAY ? 3 : 1;
+            }
+            return nights;
         }
 
         /** @return true when the position was closed on this bar */
@@ -556,19 +595,36 @@ public class BacktestEngine {
                 reason = "MAX_HOLD";
             }
             if (reason == null) return false;
-            close(st, pos, price, time, reason);
+            boolean slipped = reason.equals("SL") || reason.equals("MAX_HOLD");
+            close(st, pos, price, time, reason, sp, slipped ? slip : BigDecimal.ZERO);
             return true;
         }
 
-        void close(SymState st, Position pos, BigDecimal exitPrice, Instant exitTime, String reason) {
+        /**
+         * @param exitSpread spread (price units) on the exit bar; a SELL pays it on exit
+         * @param exitSlip   adverse slippage (price units) applied to this exit
+         */
+        void close(SymState st, Position pos, BigDecimal exitPrice, Instant exitTime, String reason, BigDecimal exitSpread,
+                   BigDecimal exitSlip) {
             BigDecimal gross = money(st.spec, pos.buy, pos.entry, exitPrice, pos.volume).setScale(2, RoundingMode.HALF_EVEN);
             BigDecimal comm = commission(pos.volume);
-            BigDecimal net = gross.subtract(comm);
+            BigDecimal swap = BigDecimal.ZERO;
+            BacktestParams.SwapRate rate = p.swapPerLotPerNight().get(st.symbol);
+            if (rate != null) {
+                int nights = swapNights(pos.entryTime, exitTime);
+                swap = (pos.buy ? rate.longPerLot() : rate.shortPerLot()).multiply(pos.volume).multiply(BigDecimal.valueOf(nights))
+                        .setScale(2, RoundingMode.HALF_EVEN);
+            }
+            BigDecimal net = gross.subtract(comm).add(swap);
             balance = balance.add(net);
+            BigDecimal spreadCost = pos.buy ? pos.spreadCost : priceCost(st.spec, exitSpread, pos.volume);
+            BigDecimal slipCost = pos.slippageCost.add(priceCost(st.spec, exitSlip, pos.volume));
+            BigDecimal hours = BigDecimal.valueOf(java.time.Duration.between(pos.entryTime, exitTime).toMinutes())
+                    .divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_EVEN);
             BigDecimal r = pos.plannedRisk.signum() > 0 ? net.divide(pos.plannedRisk, 4, RoundingMode.HALF_EVEN) : null;
             trades.add(new TradeRecord(trades.size() + 1, st.symbol, pos.buy ? "BUY" : "SELL", pos.signalClose, pos.entryTime, pos.entry,
                     exitTime, exitPrice, pos.volume, pos.sl, pos.tp, reason, pos.barsHeld, gross, comm, net, pos.plannedRisk, r,
-                    MetricsCalculator.sessionOf(pos.entryTime), pos.risk));
+                    MetricsCalculator.sessionOf(pos.entryTime), pos.risk, spreadCost, slipCost, swap, hours));
             equityCurve.add(new EquityPoint(exitTime, balance.setScale(2, RoundingMode.HALF_EVEN)));
         }
 
@@ -576,9 +632,10 @@ public class BacktestEngine {
             for (SymState st : states) {
                 if (st.open.isEmpty() || st.lastIdx < 0) continue;
                 Bar last = st.signal.bars.get(st.lastIdx);
+                BigDecimal sp = st.lastSpreadPoints.multiply(st.spec.point());
                 for (Position pos : st.open) {
-                    BigDecimal price = pos.buy ? last.close() : last.close().add(st.lastSpreadPoints.multiply(st.spec.point()));
-                    close(st, pos, price, last.closeTimeUtc(), "END_OF_DATA");
+                    BigDecimal price = pos.buy ? last.close() : last.close().add(sp);
+                    close(st, pos, price, last.closeTimeUtc(), "END_OF_DATA", sp, BigDecimal.ZERO);
                     endOfData++;
                 }
                 st.open.clear();
@@ -675,7 +732,20 @@ public class BacktestEngine {
             BigDecimal ask = bid.add(spreadPoints(s, ni).multiply(st.spec.point()));
             TradeIntent.Side sd = d.direction() == StrategyDecision.Direction.BUY ? TradeIntent.Side.BUY : TradeIntent.Side.SELL;
             TradeIntent intent = new TradeIntent(strategy.id(), strategy.version(), st.symbol + "@" + t, st.symbol, sd,
-                    d.entryReference(), d.stopLoss(), d.takeProfit(), t);
+                    d.entryReference(), d.stopLoss(), d.takeProfit(), t,
+                    d.indicators() == null ? null : d.indicators().get(com.loriginal.lft.risk.TradeIntents.REWARD_RISK_TARGET_KEY),
+                    d.indicators() == null ? null : d.indicators().get(com.loriginal.lft.risk.TradeIntents.MAX_STOP_DISTANCE_KEY));
+
+            if (preparer != null) {
+                TradeIntentPreparer.Preparation prep = preparer.prepare(intent, quoted(st.spec, bid, ask));
+                if (!prep.ready()) {
+                    preparationRejected++;
+                    rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(), "PREPARATION",
+                            List.of(prep.check().detail()), List.of(TradeIntentPreparer.CHECK)));
+                    return;
+                }
+                intent = prep.intent();
+            }
 
             RiskContext ctx = riskContext(st, bid, ask, t);
             RiskDecision rd = riskEngine.evaluate(intent, ctx);
@@ -685,8 +755,8 @@ public class BacktestEngine {
                 riskRejected++;
                 List<String> reasons = new ArrayList<>(rd.reasons());
                 if (rd.approved()) reasons.add("approved without a positive volume");
-                rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(), "RISK", reasons,
-                        failedChecks(rd)));
+                rejected.add(new RejectedCandidate(st.symbol, side, t, intent.entryReference(), intent.stopLoss(), intent.takeProfit(), "RISK",
+                        reasons, failedChecks(rd)));
                 return;
             }
             riskApproved++;
@@ -743,6 +813,19 @@ public class BacktestEngine {
             if (summary.insufficientSample()) {
                 warn.add("only " + trades.size() + " trades (< " + MetricsCalculator.MIN_SAMPLE + "): the sample is too small for any statistical conclusion");
             }
+            boolean swapMissing = p.symbols().stream().anyMatch(s -> p.swapPerLotPerNight().get(s) == null);
+            if (swapMissing) {
+                warn.add("INCOMPLETE COST DATA: no swap rates for "
+                        + p.symbols().stream().filter(s -> p.swapPerLotPerNight().get(s) == null).toList()
+                        + "; swap is NOT MODELLED and the net results are optimistic by the (usually negative) real swap");
+            }
+            Map<String, String> costModel = new TreeMap<>();
+            costModel.put("spread", p.spreadMode() == SpreadMode.BAR
+                    ? "BAR (MT5 per-bar spread; " + countZeroSpread() + " bar(s) had 0/missing spread)" : "FIXED " + p.fixedSpreadPoints() + " points");
+            costModel.put("slippage", p.slippagePoints().toPlainString() + " point(s), adverse on entry, SL and market exits");
+            costModel.put("commission", p.commissionPerLotPerSide().toPlainString() + " per lot per side (both sides)");
+            costModel.put("swap", swapMissing ? "NOT MODELLED (no rates supplied)" : "ASSUMED per-lot nightly rates, Wednesday x3");
+            costModel.put("complete", String.valueOf(!swapMissing));
             Counts counts = new Counts(evaluated, candidates, noTrade, dataNotValid, new TreeMap<>(dnvByStatus), errors, riskApproved,
                     riskRejected, noNextBar, fillOutside, trades.size(), endOfData);
             Map<String, SymbolSpec> specSnapshot = new LinkedHashMap<>();
@@ -755,7 +838,48 @@ public class BacktestEngine {
                     MetricsCalculator.groupBy(trades, p.initialBalance(), TradeRecord::session),
                     MetricsCalculator.groupBy(trades, p.initialBalance(), t -> MetricsCalculator.monthOf(t.exitTimeUtc())),
                     List.copyOf(equityCurve), List.copyOf(dailyCurve), coverage, counts, List.copyOf(trades), List.copyOf(rejected),
-                    ASSUMPTIONS, List.copyOf(warn));
+                    ASSUMPTIONS, List.copyOf(warn),
+                    MetricsCalculator.groupBy(trades, p.initialBalance(), TradeRecord::side),
+                    costSummary(), Collections.unmodifiableMap(costModel), Collections.unmodifiableMap(rejectionReasons()));
+        }
+
+        private int countZeroSpread() {
+            int n = 0;
+            for (List<SeriesCoverage> l : coverage.values()) {
+                n += l.stream().filter(c -> c.timeframe().equals(strategy.signalTimeframe())).mapToInt(SeriesCoverage::zeroOrMissingSpreadBars).sum();
+            }
+            return n;
+        }
+
+        BacktestReport.CostSummary costSummary() {
+            BigDecimal spread = BigDecimal.ZERO, comm = BigDecimal.ZERO, swap = BigDecimal.ZERO, slip = BigDecimal.ZERO;
+            BigDecimal hours = BigDecimal.ZERO, rr = BigDecimal.ZERO;
+            int n = 0;
+            for (TradeRecord t : trades) {
+                spread = spread.add(t.spreadCost());
+                comm = comm.add(t.commission());
+                swap = swap.add(t.swap());
+                slip = slip.add(t.slippageCost());
+                hours = hours.add(t.holdingHours());
+                if (t.risk() != null && t.risk().rewardRisk() != null) rr = rr.add(t.risk().rewardRisk());
+                n++;
+            }
+            boolean complete = p.symbols().stream().allMatch(s -> p.swapPerLotPerNight().get(s) != null);
+            return new BacktestReport.CostSummary(spread.setScale(2, RoundingMode.HALF_EVEN), comm.setScale(2, RoundingMode.HALF_EVEN),
+                    swap.setScale(2, RoundingMode.HALF_EVEN), slip.setScale(2, RoundingMode.HALF_EVEN),
+                    spread.add(comm).add(swap).add(slip).setScale(2, RoundingMode.HALF_EVEN),
+                    n == 0 ? null : hours.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_EVEN),
+                    n == 0 ? null : rr.divide(BigDecimal.valueOf(n), 4, RoundingMode.HALF_EVEN), complete);
+        }
+
+        /** Rejection counts by stage and (for RISK) by failed check. */
+        Map<String, Integer> rejectionReasons() {
+            Map<String, Integer> m = new TreeMap<>();
+            for (RejectedCandidate r : rejected) {
+                m.merge(r.stage(), 1, Integer::sum);
+                for (String c : r.failedChecks()) m.merge(r.stage() + ":" + c, 1, Integer::sum);
+            }
+            return m;
         }
     }
 }

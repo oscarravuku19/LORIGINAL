@@ -32,8 +32,10 @@ import java.util.Map;
  *       required indicator defined. Otherwise DATA_NOT_VALID and no rule is evaluated.</li>
  *   <li><b>Trend</b> [H4]: BULLISH if close &gt; EMA fast [50] &gt; EMA slow [200] and EMA fast rose over the
  *       last [5] bars; BEARISH mirrored. Otherwise NO_TRADE.</li>
- *   <li><b>Pullback</b> [H1]: within the latest [5] completed bars, a low (BUY) / high (SELL) came within
- *       [0.25] ATR of the pullback EMA [20].</li>
+ *   <li><b>Pullback</b> [H1]: the most recent pullback EPISODE (contiguous bars whose low (BUY) / high (SELL) came
+ *       within [0.25] ATR of the pullback EMA [20]) ends within the [4] bars before the confirmation bar and starts
+ *       inside the [5]-bar window. The stop is placed beyond the extreme of that episode and the bars after it only;
+ *       older, unrelated lows/highs are ignored. Exact definition: {@code findEpisode}.</li>
  *   <li><b>Confirmation</b>: the latest completed bar is bullish (BUY) / bearish (SELL) and closed beyond the
  *       pullback EMA.</li>
  *   <li><b>RSI</b> [14]: BUY within [40..70] and rising; SELL within [30..60] and falling.</li>
@@ -48,6 +50,10 @@ import java.util.Map;
 public class TrendPullbackStrategy implements Strategy {
 
     public static final String ID = "trend-pullback-v1";
+    /** Indicator key of the strategy reward:risk multiple (read by {@code TradeIntents}). */
+    public static final String RISK_REWARD_RISK_TARGET = "risk.reward_risk_target";
+    /** Indicator key of the widest acceptable stop distance in price units ({@code maxStopAtr x ATR}). */
+    public static final String RISK_MAX_STOP_DISTANCE = "risk.max_stop_distance";
     private static final MathContext MC = MathContext.DECIMAL64;
 
     private final TrendPullbackParameters p;
@@ -58,7 +64,8 @@ public class TrendPullbackStrategy implements Strategy {
 
     @Override public String id() { return ID; }
     @Override public String name() { return "H4 trend / H1 pullback"; }
-    @Override public String version() { return "1.0.0"; }
+    /** 1.1.0: pullback episode rule (structural extreme from the most recent episode only) and preparer hints. */
+    @Override public String version() { return "1.1.0"; }
     @Override public String signalTimeframe() { return p.signalTimeframe(); }
 
     @Override
@@ -163,24 +170,15 @@ public class TrendPullbackStrategy implements Strategy {
             return noTrade(input, trend, ind, t, s, quality, checks);
         }
 
-        // 3. Pullback within the lookback window (latest bars, incl. the confirmation bar)
-        int n = s.bars().size();
+        // 3. Most recent pullback episode before the confirmation bar (see findEpisode)
         BigDecimal tol = p.pullbackToleranceAtr().multiply(atr, MC);
-        Bar touch = null;
-        BigDecimal extreme = null;
-        for (int back = p.pullbackLookbackBars() - 1; back >= 0; back--) {
-            Bar b = s.bars().get(n - 1 - back);
-            BigDecimal e = s.value(pbKey, back);
-            extreme = extreme == null ? (buy ? b.low() : b.high())
-                    : (buy ? extreme.min(b.low()) : extreme.max(b.high()));
-            boolean touched = buy ? b.low().compareTo(e.add(tol, MC)) <= 0 : b.high().compareTo(e.subtract(tol, MC)) >= 0;
-            if (touched && touch == null) touch = b;
-        }
-        checks.add(new Check("pullback", touch != null, touch != null
-                ? stf + " bar " + touch.openTimeUtc() + (buy ? " low " + f(touch.low()) : " high " + f(touch.high()))
-                  + " within " + f(tol) + " (" + f(p.pullbackToleranceAtr()) + " ATR) of " + pbKey
-                : "no " + stf + " " + (buy ? "low" : "high") + " within " + f(tol) + " of " + pbKey + " in the last "
-                  + p.pullbackLookbackBars() + " completed bars"));
+        Episode ep = findEpisode(s, pbKey, buy, tol, p.pullbackLookbackBars());
+        BigDecimal extreme = ep.extreme();
+        checks.add(new Check("pullback", ep.problem() == null, ep.problem() == null
+                ? stf + " episode " + ep.first().openTimeUtc() + " .. " + ep.last().openTimeUtc() + " (" + ep.bars() + " bar(s) with "
+                  + (buy ? "low" : "high") + " within " + f(tol) + " = " + f(p.pullbackToleranceAtr()) + " ATR of " + pbKey
+                  + "); structural " + (buy ? "low " : "high ") + f(extreme) + " from the episode to the confirmation bar only"
+                : ep.problem()));
 
         // 4. Confirmation candle
         Bar last = s.last();
@@ -197,6 +195,10 @@ public class TrendPullbackStrategy implements Strategy {
         checks.add(new Check("rsi", inRange && momentum, rsiKey + " " + f(rsi) + (inRange ? " within " : " outside ") + f(lo) + ".." + f(hi)
                 + (p.requireRsiMomentum() ? ", previous " + f(rsiPrev) + (momentum ? (buy ? " (rising)" : " (falling)")
                 : (buy ? " (not rising)" : " (not falling)")) : "")));
+
+        if (extreme == null) {
+            return noTrade(input, trend, ind, t, s, quality, checks);
+        }
 
         // 6. Risk: stop beyond the pullback extreme, bounded in ATR; target at R multiple
         int scale = Math.max(sClose.scale(), 0);
@@ -223,10 +225,94 @@ public class TrendPullbackStrategy implements Strategy {
         if (!all) {
             return noTrade(input, trend, ind, t, s, quality, checks);
         }
+        // Hints for the quote-aware preparer: it recomputes TP from the live entry and re-checks the maximum stop.
+        ind.put(RISK_REWARD_RISK_TARGET, p.rewardRiskRatio());
+        ind.put(RISK_MAX_STOP_DISTANCE, maxDist);
         List<String> reasons = new ArrayList<>();
         reasons.add(dir + " candidate: all " + checks.size() + " rules passed.");
         checks.forEach(c -> reasons.add(c.name() + ": " + c.detail()));
         return decision(input, Status.CANDIDATE, dir, trend, sClose, sl, tp, rr, ind, candles(t, s), quality, checks, reasons);
+    }
+
+    // ── pullback episode ─────────────────────────────────────────────────────
+
+    /**
+     * @param startBack bars back (from the latest completed bar) of the episode's first bar
+     * @param endBack   bars back of the episode's last bar (&gt;= 1: always before the confirmation bar)
+     * @param extreme   lowest low (BUY) / highest high (SELL) from the episode's first bar to the confirmation bar
+     * @param problem   null when a valid episode was found, otherwise why not
+     */
+    private record Episode(int startBack, int endBack, Bar first, Bar last, BigDecimal extreme, String problem) {
+        int bars() {
+            return startBack - endBack + 1;
+        }
+
+        static Episode none(String problem) {
+            return new Episode(-1, -1, null, null, null, problem);
+        }
+    }
+
+    /**
+     * Find the most recent pullback episode. Definitions (back = bars before the latest completed bar, which is the
+     * confirmation bar at back 0; N = {@code pullbackLookbackBars}):
+     * <ul>
+     *   <li>A bar TOUCHES when its low (BUY) is at or below EMA + tolerance, or its high (SELL) is at or above
+     *       EMA - tolerance, using that bar's own EMA value and the latest ATR for the tolerance.</li>
+     *   <li>The episode ENDS at the most recent touching bar among back 1..N-1. The confirmation bar may touch as well,
+     *       but a touch by the confirmation bar alone is not a pullback.</li>
+     *   <li>The episode STARTS at the oldest bar of the contiguous run of touching bars ending there. If that run
+     *       reaches the oldest bar of the window (back N-1), the bar before the window (back N) must exist, have an EMA
+     *       value and not touch; otherwise the episode start is unknown and the setup is rejected as ambiguous.</li>
+     *   <li>The structural extreme is taken over the bars from the episode start to the confirmation bar inclusive.
+     *       Older bars, including earlier separate episodes, are ignored.</li>
+     * </ul>
+     */
+    private Episode findEpisode(MarketSnapshot s, String key, boolean buy, BigDecimal tol, int window) {
+        int n = s.bars().size();
+        int end = -1;
+        for (int back = 1; back < window && back < n; back++) {
+            if (touches(s, key, back, buy, tol)) {
+                end = back;
+                break;
+            }
+        }
+        if (end < 0) {
+            boolean confirmationTouch = touches(s, key, 0, buy, tol);
+            return Episode.none("no " + s.timeframe() + " " + (buy ? "low" : "high") + " within " + f(tol) + " of " + key
+                    + " in the " + (window - 1) + " completed bars before the confirmation bar"
+                    + (confirmationTouch ? " (only the confirmation bar touched: not a pullback)" : ""));
+        }
+        int start = end;
+        while (start + 1 < window && start + 1 < n && touches(s, key, start + 1, buy, tol)) {
+            start++;
+        }
+        if (start == window - 1) {
+            int before = window;
+            if (before >= n || s.value(key, before) == null) {
+                return Episode.none("pullback episode reaches the start of the " + window + "-bar window and the bar before it"
+                        + " is unavailable or has no " + key + ": episode start unknown, rejected as ambiguous");
+            }
+            if (touches(s, key, before, buy, tol)) {
+                return Episode.none("pullback episode started before the " + window + "-bar window (still touching " + key
+                        + " " + before + " bars back): incomplete episode, rejected as ambiguous");
+            }
+        }
+        BigDecimal extreme = null;
+        for (int back = start; back >= 0; back--) {
+            Bar b = s.bars().get(n - 1 - back);
+            BigDecimal v = buy ? b.low() : b.high();
+            extreme = extreme == null ? v : (buy ? extreme.min(v) : extreme.max(v));
+        }
+        return new Episode(start, end, s.bars().get(n - 1 - start), s.bars().get(n - 1 - end), extreme, null);
+    }
+
+    private static boolean touches(MarketSnapshot s, String key, int back, boolean buy, BigDecimal tol) {
+        Bar b = s.bars().get(s.bars().size() - 1 - back);
+        BigDecimal e = s.value(key, back);
+        if (e == null) {
+            return false;
+        }
+        return buy ? b.low().compareTo(e.add(tol, MC)) <= 0 : b.high().compareTo(e.subtract(tol, MC)) >= 0;
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

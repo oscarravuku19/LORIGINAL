@@ -30,7 +30,7 @@ class RiskControllerTest {
 
     private static final String BUY_JSON = """
             {"strategyId":"trend-pullback-v1","strategyVersion":"1","candidateRef":"c1","symbol":"EURUSD","side":"BUY",
-             "entryReference":1.10010,"stopLoss":1.09810,"takeProfit":1.10410}
+             "entryReference":1.10010,"stopLoss":1.09810,"takeProfit":1.10410,"rewardRiskTarget":2.0,"maxStopDistance":0.00210}
             """;
 
     private BrokerStateProvider broker;
@@ -69,9 +69,12 @@ class RiskControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.outcome").value("APPROVED"))
                 .andExpect(jsonPath("$.data.volume").value(0.12))
-                .andExpect(jsonPath("$.data.checks.length()").value(20))
-                .andExpect(jsonPath("$.data.checks[0].name").value("kill-switch"))
-                .andExpect(jsonPath("$.data.parameters.riskPerTradePercent").value(0.25));
+                .andExpect(jsonPath("$.data.checks.length()").value(21))
+                .andExpect(jsonPath("$.data.checks[0].name").value("trade-preparation"))
+                .andExpect(jsonPath("$.data.checks[0].passed").value(true))
+                .andExpect(jsonPath("$.data.checks[1].name").value("kill-switch"))
+                .andExpect(jsonPath("$.data.parameters.riskPerTradePercent").value(0.25))
+                .andExpect(jsonPath("$.data.entryPrice").value(1.10010));
     }
 
     @Test
@@ -80,7 +83,18 @@ class RiskControllerTest {
         mvc.perform(post("/api/v1/risk/evaluate").contentType(MediaType.APPLICATION_JSON).content(wrongSide))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.outcome").value("REJECTED"))
-                .andExpect(jsonPath("$.data.reasons[0]").value(org.hamcrest.Matchers.startsWith("stops-side")));
+                .andExpect(jsonPath("$.data.reasons[0]").value(org.hamcrest.Matchers.startsWith("trade-preparation")))
+                .andExpect(jsonPath("$.data.checks[0].name").value("trade-preparation"));
+    }
+
+    /** A raw intent without the strategy's maximum stop cannot be prepared: rejected, never guessed. */
+    @Test
+    void evaluateRejectsIntentsWithoutStrategyHints() throws Exception {
+        String noHints = BUY_JSON.replace(",\"rewardRiskTarget\":2.0,\"maxStopDistance\":0.00210", "");
+        mvc.perform(post("/api/v1/risk/evaluate").contentType(MediaType.APPLICATION_JSON).content(noHints))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("REJECTED"))
+                .andExpect(jsonPath("$.data.reasons[0]").value(org.hamcrest.Matchers.containsString("maximum stop distance not supplied")));
     }
 
     @Test

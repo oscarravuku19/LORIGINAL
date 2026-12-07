@@ -384,4 +384,97 @@ class BacktestEngineTest {
         assertThat(r.equityCurveDaily()).isNotEmpty();
         assertThat(r.coverage().get("EURUSD").getFirst().bars()).isEqualTo(5);
     }
+
+    // ── swap, per-side and costs (requirement H) ───────────────────────────
+
+    /** 96 flat H1 bars Mon 00:00 .. Fri 00:00; the position stays open and pays rollover each night. */
+    private static List<Bar> fourFlatDays() {
+        List<Bar> bars = new java.util.ArrayList<>();
+        for (int i = 0; i < 96; i++) bars.add(BacktestFixtures.h1(i, "1.1000 1.1005 1.0995 1.1000"));
+        return bars;
+    }
+
+    private static BacktestParams withSwap(BacktestParams base, String longSwap, String shortSwap) {
+        return new BacktestParams(base.strategyId(), base.symbols(), base.fromUtc(), base.toUtc(), base.initialBalance(),
+                base.accountCurrency(), base.spreadMode(), base.fixedSpreadPoints(), base.slippagePoints(),
+                base.commissionPerLotPerSide(), base.maxHoldingBars(), base.staleGraceSeconds(),
+                Map.of("EURUSD", new BacktestParams.SwapRate(bd(longSwap), bd(shortSwap))));
+    }
+
+    @Test
+    void swapIsChargedPerRolloverNightAndWednesdayCountsTriple() {
+        List<Bar> bars = fourFlatDays();
+        ScriptedStrategy strategy = ScriptedStrategy.h1Only(1)
+                .at(close(0), candidate(Direction.BUY, close(0), "1.1000", "1.0950", "1.1100"));
+        BacktestParams p = withSwap(params(BASE, BASE.plusSeconds(3600L * 96), SpreadMode.BAR, null, "1", "0", null),
+                "-2", "-2");
+        BacktestReport r = run(strategy, new StubRisk(), bars, p);
+
+        assertThat(r.trades()).hasSize(1);
+        BacktestReport.TradeRecord t = r.trades().getFirst();
+        assertThat(t.exitReason()).isEqualTo("END_OF_DATA");
+        // Mon 01:00 .. Fri 00:00 crosses Mon/Tue/Thu 21:00 (1 night each) and Wed 21:00 (3) = 6 nights x -2
+        assertThat(t.swap()).isEqualByComparingTo("-12.00");
+        // gross (1.1000 - 1.10011) / 0.00001 = -11; net = gross + swap
+        assertThat(t.netPnl()).isEqualByComparingTo("-23.00");
+        assertThat(r.costs().swap()).isEqualByComparingTo("-12.00");
+        assertThat(r.costs().complete()).isTrue();
+        assertThat(r.costModel()).containsEntry("swap", "ASSUMED per-lot nightly rates, Wednesday x3");
+    }
+
+    @Test
+    void missingSwapRatesAreLabeledNotModelledAndIncomplete() {
+        List<Bar> bars = fourFlatDays();
+        ScriptedStrategy strategy = ScriptedStrategy.h1Only(1)
+                .at(close(0), candidate(Direction.BUY, close(0), "1.1000", "1.0950", "1.1100"));
+        BacktestReport r = run(strategy, new StubRisk(), bars, p(96));
+
+        BacktestReport.TradeRecord t = r.trades().getFirst();
+        assertThat(t.swap()).isEqualByComparingTo("0");
+        assertThat(r.costs().complete()).isFalse();
+        assertThat(r.costModel()).containsEntry("swap", "NOT MODELLED (no rates supplied)");
+        assertThat(r.warnings()).anyMatch(w -> w.contains("INCOMPLETE COST DATA"));
+    }
+
+    @Test
+    void spreadSlippageAndCommissionCostsAreReportedPerTradeAndInTotal() {
+        BacktestParams params = params(BASE, BASE.plusSeconds(3600L * 5), SpreadMode.BAR, null, "1", "3.5", null);
+        BacktestReport r = buyScenario("1.1010 1.1105 1.1000 1.1100", "1.1100 1.1100 1.1100 1.1100", params, new StubRisk());
+        BacktestReport.TradeRecord t = r.trades().getFirst();
+        assertThat(t.spreadCost()).isEqualByComparingTo("10.00");     // 10 points x 1 lot
+        assertThat(t.slippageCost()).isEqualByComparingTo("1.00");    // entry only (TP fill is exact)
+        assertThat(t.commission()).isEqualByComparingTo("7.00");
+        assertThat(r.costs().spread()).isEqualByComparingTo("10.00");
+        assertThat(r.costs().slippage()).isEqualByComparingTo("1.00");
+        assertThat(r.costs().commission()).isEqualByComparingTo("7.00");
+        assertThat(r.costs().total()).isEqualByComparingTo("18.00");
+        assertThat(r.costs().averageHoldingHours()).isEqualByComparingTo("2.00");    // entry bar 1 open, exit bar 2 close
+    }
+
+    @Test
+    void buyAndSellTradesAreReportedPerSide() {
+        List<Bar> bars = h1Bars(
+                "1.1000 1.1005 1.0995 1.1000",   // 0: BUY signal
+                "1.1002 1.1020 1.0990 1.1010",   // 1: BUY entry
+                "1.1010 1.1105 1.1000 1.1100",   // 2: BUY TP
+                "1.1000 1.1005 1.0995 1.1000",   // 3: SELL signal
+                "1.1000 1.1010 1.0990 1.1000",   // 4: SELL entry
+                "1.1040 1.1060 1.1030 1.1050",   // 5: SELL stopped (ask high >= SL)
+                "1.1000 1.1005 1.0995 1.1000");
+        ScriptedStrategy strategy = ScriptedStrategy.h1Only(1)
+                .at(close(0), candidate(Direction.BUY, close(0), "1.1000", "1.0950", "1.1100"))
+                .at(close(3), candidate(Direction.SELL, close(3), "1.1000", "1.1050", "1.0900"));
+        BacktestReport r = run(strategy, new StubRisk(), bars, p(6));
+
+        assertThat(r.trades()).hasSize(2);
+        assertThat(r.trades().getFirst().side()).isEqualTo("BUY");
+        assertThat(r.trades().getLast().side()).isEqualTo("SELL");
+        assertThat(r.perSide()).containsKeys("BUY", "SELL");
+        assertThat(r.perSide().get("BUY").trades()).isEqualTo(1);
+        assertThat(r.perSide().get("SELL").trades()).isEqualTo(1);
+        // the SELL trade pays the spread on exit, the BUY on entry
+        assertThat(r.trades().getFirst().spreadCost()).isEqualByComparingTo("10.00");
+        assertThat(r.trades().getLast().spreadCost()).isEqualByComparingTo("10.00");
+        assertThat(r.trades().getLast().holdingHours()).isEqualByComparingTo("2.00");
+    }
 }

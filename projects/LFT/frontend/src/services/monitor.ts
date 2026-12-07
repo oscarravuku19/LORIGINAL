@@ -11,6 +11,9 @@ function normStatus(v: unknown): string {
   if (['UP', 'OK', 'RUNNING', 'HEALTHY', 'CONNECTED', 'AVAILABLE', 'ENABLED'].includes(s)) return 'UP';
   if (['DOWN', 'ERROR', 'FAILED', 'UNAVAILABLE', 'DISCONNECTED', 'UNHEALTHY'].includes(s)) return 'DOWN';
   if (['DEGRADED', 'WARNING', 'WARN', 'STALE', 'PARTIAL'].includes(s)) return 'DEGRADED';
+  // §19 component states: kept as their own vocabulary so the UI can show "blocked by a safety switch"
+  if (s === 'STARTING') return 'STARTING';
+  if (s === 'BLOCKED') return 'BLOCKED';
   return 'UNKNOWN';
 }
 
@@ -52,6 +55,9 @@ export function toSystemMonitor(raw: unknown): SystemMonitorView {
     lastSuccessfulScanAt: str(pick(o, 'lastSuccessfulScanAt', 'lastSuccessfulScan')) ?? scanner?.lastSuccessAt ?? null,
     errors: strList(pick(o, 'errors')),
     warnings: strList(pick(o, 'warnings')),
+    // §19: absent means "not reported", which is never healthy or trading-ready
+    systemState: (str(pick(o, 'systemState')) ?? 'UNKNOWN').toUpperCase(),
+    tradingReady: pick(o, 'tradingReady') === true,
   };
 }
 

@@ -260,7 +260,7 @@ export interface BacktestDetail extends BacktestSummary {
 
 export interface MonitorComponent {
   name: string;
-  status: string; // normalised: UP | DOWN | DEGRADED | UNKNOWN
+  status: string; // normalised: UP | DOWN | DEGRADED | STARTING | BLOCKED | UNKNOWN (§19 vocabulary)
   detail: string | null;
   checkedAt: string | null;
 }
@@ -271,6 +271,10 @@ export interface SystemMonitorView {
   lastSuccessfulScanAt: string | null;
   errors: string[];
   warnings: string[];
+  /** §19 aggregate: STARTING | HEALTHY | DEGRADED | UNAVAILABLE | BLOCKED (never assumed healthy). */
+  systemState: string;
+  /** True only when the backend reports execution fully unblocked; false/absent means never "trading ready". */
+  tradingReady: boolean;
 }
 
 export interface DataHealthRow {

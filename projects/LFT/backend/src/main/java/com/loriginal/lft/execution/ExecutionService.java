@@ -3,7 +3,11 @@ package com.loriginal.lft.execution;
 import com.loriginal.lft.broker.BrokerAccount;
 import com.loriginal.lft.broker.BrokerStateProvider;
 import com.loriginal.lft.execution.PythonExecutionClient.ExecutionResult;
+import com.loriginal.lft.broker.SymbolSpec;
+import com.loriginal.lft.risk.RiskParameters;
 import com.loriginal.lft.risk.api.KillSwitch;
+import com.loriginal.lft.risk.api.RiskDecision;
+import com.loriginal.lft.risk.api.TradeIntent;
 import com.loriginal.lft.strategies.lifecycle.CandidateLifecycleService;
 import com.loriginal.lft.strategies.lifecycle.CandidateLifecycleService.PreExecutionRisk;
 import com.loriginal.lft.strategies.lifecycle.CandidateRepository;
@@ -13,7 +17,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,9 +34,18 @@ import java.util.UUID;
  *   <li>the central kill switch is released;</li>
  *   <li>the candidate is RISK_APPROVED (persisted decision from the risk gateway) and not expired;</li>
  *   <li>the connected account is DEMO and allow-listed ({@code login@server});</li>
- *   <li>a FRESH pre-execution risk evaluation (persisted) is APPROVED; its volume is used;</li>
- *   <li>no execution request exists yet for the candidate's deterministic client order id (idempotency).</li>
+ *   <li>a FRESH pre-execution risk evaluation (persisted) is APPROVED; its volume, SL and TP (prepared from the live
+ *       quote) are the only values sent;</li>
+ *   <li>an {@link ExecutionAuthorization} is issued: the approval matches the candidate (symbol, side, structural SL)
+ *       and is at most {@link #MAX_APPROVAL_AGE} old; the quote is re-read and has not moved beyond the deviation limit
+ *       nor below the minimum R:R; the account is re-read (same login/server, DEMO, trading allowed);</li>
+ *   <li>the kill switch is re-read (engaged or unreadable = refuse) before the request is recorded;</li>
+ *   <li>no execution request exists yet for the candidate's deterministic client order id (idempotency);</li>
+ *   <li>immediately before the send the kill switch is read once more and the authorization must not have expired
+ *       ({@link #AUTHORIZATION_TTL}); otherwise the candidate is FAILED with nothing sent.</li>
  * </ol>
+ * The final authorization is audited in the EXECUTION_PENDING transition event. This is not atomic with the broker:
+ * the remaining window between the last read and the fill is covered by the Python guards and the order deviation.
  * The Python service then applies its own independent guards. Uncertain outcomes stay EXECUTION_PENDING and are
  * resolved only by lookup, never by resending. A fill without verified SL/TP engages the kill switch.
  */
@@ -45,15 +60,17 @@ public class ExecutionService {
     private final BrokerStateProvider broker;
     private final PythonExecutionClient client;
     private final Clock clock;
+    private final RiskParameters riskParameters;
 
     public ExecutionService(ExecutionProperties props, KillSwitch killSwitch, CandidateLifecycleService lifecycle,
-                            BrokerStateProvider broker, PythonExecutionClient client, Clock clock) {
+                            BrokerStateProvider broker, PythonExecutionClient client, Clock clock, RiskParameters riskParameters) {
         this.props = props;
         this.killSwitch = killSwitch;
         this.lifecycle = lifecycle;
         this.broker = broker;
         this.client = client;
         this.clock = clock;
+        this.riskParameters = riskParameters;
     }
 
     /** Refusal before anything was sent. */
@@ -94,35 +111,188 @@ public class ExecutionService {
             throw new ExecutionRefusedException("Account " + key + " is not in lft.execution.allowed-accounts.");
         }
         PreExecutionRisk pre = lifecycle.preExecutionRisk(candidateId);
-        if (!pre.decision().approved()) {
-            throw new ExecutionRefusedException("Pre-execution risk check REJECTED: " + String.join("; ", pre.decision().reasons()));
+        RiskDecision d = pre.decision();
+        if (!d.approved()) {
+            throw new ExecutionRefusedException("Pre-execution risk check REJECTED: " + String.join("; ", d.reasons()));
         }
+        ExecutionAuthorization auth = authorize(c, d, pre.riskDecisionId(), key);
 
         String clientOrderId = c.clientOrderId();
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("client_order_id", clientOrderId);
-        request.put("symbol", c.symbol());
-        request.put("side", c.direction().name());
-        request.put("volume", pre.decision().volume().toPlainString());
-        request.put("sl", c.stopLoss().stripTrailingZeros().toPlainString());
-        request.put("tp", c.takeProfit().stripTrailingZeros().toPlainString());
+        request.put("symbol", auth.symbol());
+        request.put("side", auth.side().name());
+        request.put("volume", auth.volume().toPlainString());
+        request.put("sl", auth.stopLoss().stripTrailingZeros().toPlainString());
+        request.put("tp", auth.takeProfit().stripTrailingZeros().toPlainString());
         request.put("deviation_points", props.deviationPoints());
         request.put("magic", props.magic());
-        request.put("expected_price", null);
+        request.put("expected_price", auth.entry().stripTrailingZeros().toPlainString());
+        requireMatches(auth, request);
+
+        // last kill-switch read before anything is recorded
+        requireKillSwitchReleased("before recording the execution request");
 
         CandidateRepository repo = lifecycle.repository();
         UUID requestId = UUID.randomUUID();
         Instant now = clock.instant();
-        if (!repo.insertExecutionRequest(requestId, c.id(), pre.riskDecisionId(), clientOrderId, c.symbol(), c.direction(),
-                pre.decision().volume(), c.stopLoss(), c.takeProfit(), request, actor, now)) {
+        if (!repo.insertExecutionRequest(requestId, c.id(), pre.riskDecisionId(), clientOrderId, auth.symbol(), auth.side(),
+                auth.volume(), auth.stopLoss(), auth.takeProfit(), request, actor, now)) {
             throw new ExecutionRefusedException("An execution request already exists for " + clientOrderId + " (idempotency).");
         }
-        lifecycle.transition(c, CandidateState.EXECUTION_PENDING, "Execution requested by " + actor + " as " + clientOrderId
-                + " volume " + pre.decision().volume(), actor, Map.of("executionRequestId", requestId.toString()));
+        Map<String, Object> payload = new LinkedHashMap<>(auth.audit());
+        payload.put("executionRequestId", requestId.toString());
+        lifecycle.transition(c, CandidateState.EXECUTION_PENDING, "Execution authorized for " + actor + " as " + clientOrderId
+                + " volume " + auth.volume() + " SL " + auth.stopLoss() + " TP " + auth.takeProfit() + " expected " + auth.entry()
+                + " (authorization valid until " + auth.expiresAt() + ")", actor, payload);
 
+        // final gate immediately before the send: kill switch re-read and authorization still valid
+        String lastGate = finalGate(auth);
+        if (lastGate != null) {
+            // recorded by the FAILED transition event (no broker response exists: nothing was sent)
+            ExecutionResult blocked = ExecutionResult.local(clientOrderId, "BLOCKED", lastGate + " Nothing was sent.");
+            log.warn("Execution {} blocked at the final gate: {}", clientOrderId, lastGate);
+            return apply(lifecycle.require(candidateId), blocked, "final gate");
+        }
         ExecutionResult r = client.send(request, props.token());
         repo.insertExecutionResponse(requestId, "SEND", r.status(), r.retcode(), r, clock.instant());
         return apply(lifecycle.require(candidateId), r, "send");
+    }
+
+    // ── authorization (requirement G) ─────────────────────────────────────────
+
+    /** Maximum age of the PRE_EXECUTION risk decision when the authorization is issued. */
+    static final Duration MAX_APPROVAL_AGE = Duration.ofSeconds(10);
+    /** Lifetime of an execution authorization; the send must happen before it expires. */
+    static final Duration AUTHORIZATION_TTL = Duration.ofSeconds(5);
+
+    /**
+     * Short-lived, in-memory authorization binding exactly the values that may be sent. It is issued only after the
+     * approval was matched against the candidate, the quote and account were re-read, and the kill switch was released.
+     * It is not a lock: the broker state can still change between the last read and the broker fill (no atomicity is
+     * claimed); the Python service's own guards and the order deviation limit are the remaining protections.
+     */
+    record ExecutionAuthorization(UUID candidateId, UUID riskDecisionId, String account, String symbol, TradeIntent.Side side,
+                                  BigDecimal volume, BigDecimal stopLoss, BigDecimal takeProfit, BigDecimal entry,
+                                  BigDecimal liveEntry, Instant approvalEvaluatedAt, Instant issuedAt, Instant expiresAt) {
+        Map<String, Object> audit() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("authorization", "ISSUED");
+            m.put("riskDecisionId", String.valueOf(riskDecisionId));
+            m.put("account", account);
+            m.put("symbol", symbol);
+            m.put("side", side.name());
+            m.put("volume", volume.toPlainString());
+            m.put("stopLoss", stopLoss.toPlainString());
+            m.put("takeProfit", takeProfit.toPlainString());
+            m.put("approvedEntry", entry.toPlainString());
+            m.put("liveEntryAtAuthorization", liveEntry.toPlainString());
+            m.put("approvalEvaluatedAt", String.valueOf(approvalEvaluatedAt));
+            m.put("issuedAt", issuedAt.toString());
+            m.put("expiresAt", expiresAt.toString());
+            return m;
+        }
+    }
+
+    private ExecutionAuthorization authorize(TradeCandidate c, RiskDecision d, UUID riskDecisionId, String accountKey) {
+        Instant now = clock.instant();
+        List<String> problems = new ArrayList<>();
+        if (!c.symbol().equals(d.symbol())) problems.add("approval symbol " + d.symbol() + " != candidate " + c.symbol());
+        if (c.direction() != d.side()) problems.add("approval side " + d.side() + " != candidate " + c.direction());
+        if (d.volume() == null || d.volume().signum() <= 0) problems.add("approval has no positive volume");
+        if (d.stopLoss() == null || d.takeProfit() == null || d.entryPrice() == null) {
+            problems.add("approval lacks the validated entry/SL/TP (entry=" + d.entryPrice() + " SL=" + d.stopLoss() + " TP=" + d.takeProfit() + ")");
+        }
+        if (d.evaluatedAt() == null || d.evaluatedAt().isBefore(now.minus(MAX_APPROVAL_AGE)) || d.evaluatedAt().isAfter(now.plusSeconds(1))) {
+            problems.add("approval evaluated at " + d.evaluatedAt() + " is not within " + MAX_APPROVAL_AGE.toSeconds() + " s of " + now);
+        }
+        if (!problems.isEmpty()) {
+            throw new ExecutionRefusedException("Approval does not authorize this order: " + String.join("; ", problems));
+        }
+        boolean buy = d.side() == TradeIntent.Side.BUY;
+        // the approved stop must not be looser than the candidate's structural stop by more than tick alignment
+        SymbolSpec spec;
+        try {
+            spec = broker.symbolSpec(c.symbol());
+        } catch (RuntimeException e) {
+            throw new ExecutionRefusedException("Quote unavailable at authorization: " + e.getMessage());
+        }
+        if (spec == null || spec.bid() == null || spec.ask() == null || spec.bid().signum() <= 0 || spec.ask().compareTo(spec.bid()) < 0
+                || spec.tradeTickSize() == null || spec.tradeTickSize().signum() <= 0) {
+            throw new ExecutionRefusedException("Quote missing or invalid at authorization for " + c.symbol());
+        }
+        BigDecimal slGap = buy ? c.stopLoss().subtract(d.stopLoss()) : d.stopLoss().subtract(c.stopLoss());
+        if (slGap.signum() < 0 || slGap.compareTo(spec.tradeTickSize()) >= 0) {
+            problems.add("approved SL " + d.stopLoss() + " differs from the candidate's structural SL " + c.stopLoss()
+                    + " by more than tick alignment");
+        }
+        BigDecimal live = buy ? spec.ask() : spec.bid();
+        BigDecimal dist = d.entryPrice().subtract(d.stopLoss()).abs();
+        BigDecimal dev = live.subtract(d.entryPrice()).abs();
+        BigDecimal maxDev = dist.multiply(riskParameters.maxEntryDeviationFractionOfStop());
+        if (dev.compareTo(maxDev) > 0) {
+            problems.add("quote moved: live " + live + " vs approved entry " + d.entryPrice() + " deviation " + dev.toPlainString()
+                    + " > " + maxDev.toPlainString());
+        }
+        BigDecimal liveRisk = live.subtract(d.stopLoss()).abs();
+        BigDecimal liveReward = buy ? d.takeProfit().subtract(live) : live.subtract(d.takeProfit());
+        if (liveRisk.signum() <= 0 || liveReward.compareTo(riskParameters.minRewardRisk().multiply(liveRisk)) < 0) {
+            problems.add("at the live entry " + live + " the approved SL/TP give R:R below " + riskParameters.minRewardRisk());
+        }
+        BrokerAccount acc;
+        try {
+            acc = broker.account();
+        } catch (RuntimeException e) {
+            throw new ExecutionRefusedException("Account unavailable at authorization: " + e.getMessage());
+        }
+        String nowKey = acc.login() + "@" + acc.server();
+        if (!accountKey.equals(nowKey)) problems.add("account changed from " + accountKey + " to " + nowKey);
+        if (!"DEMO".equals(acc.tradeMode())) problems.add("account trade_mode is now " + acc.tradeMode());
+        if (!acc.tradeAllowed()) problems.add("account trade_allowed=false");
+        if (!problems.isEmpty()) {
+            throw new ExecutionRefusedException("Authorization refused: " + String.join("; ", problems));
+        }
+        return new ExecutionAuthorization(c.id(), riskDecisionId, nowKey, d.symbol(), d.side(), d.volume(), d.stopLoss(), d.takeProfit(),
+                d.entryPrice(), live, d.evaluatedAt(), now, now.plus(AUTHORIZATION_TTL));
+    }
+
+    /** The request must carry exactly the authorized values. */
+    private static void requireMatches(ExecutionAuthorization a, Map<String, Object> request) {
+        boolean ok = a.symbol().equals(request.get("symbol")) && a.side().name().equals(request.get("side"))
+                && a.volume().compareTo(new BigDecimal((String) request.get("volume"))) == 0
+                && a.stopLoss().compareTo(new BigDecimal((String) request.get("sl"))) == 0
+                && a.takeProfit().compareTo(new BigDecimal((String) request.get("tp"))) == 0;
+        if (!ok) {
+            throw new ExecutionRefusedException("Order request does not match the authorization; refused.");
+        }
+    }
+
+    private void requireKillSwitchReleased(String when) {
+        KillSwitch.State ks;
+        try {
+            ks = killSwitch.state();
+        } catch (RuntimeException e) {
+            throw new ExecutionRefusedException("Kill switch unreadable " + when + ": " + e.getMessage());
+        }
+        if (ks == null || ks.engaged()) {
+            throw new ExecutionRefusedException("Kill switch is ENGAGED " + when + ": " + (ks == null ? "no state" : ks.reason()));
+        }
+    }
+
+    /** Null when the send may proceed, otherwise why it must not. */
+    private String finalGate(ExecutionAuthorization a) {
+        try {
+            KillSwitch.State ks = killSwitch.state();
+            if (ks == null || ks.engaged()) {
+                return "Kill switch ENGAGED immediately before send" + (ks == null ? "." : ": " + ks.reason() + ".");
+            }
+        } catch (RuntimeException e) {
+            return "Kill switch unreadable immediately before send: " + e.getMessage() + ".";
+        }
+        if (!clock.instant().isBefore(a.expiresAt())) {
+            return "Execution authorization expired at " + a.expiresAt() + ".";
+        }
+        return null;
     }
 
     /** Resolve an EXECUTION_PENDING candidate by lookup only. Never sends an order. */

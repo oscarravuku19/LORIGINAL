@@ -56,13 +56,52 @@ public class PersistentKillSwitch implements KillSwitch {
         return append(false, reason, actor);
     }
 
+    /** Advisory lock key serialising kill-switch writes, so id order equals commit order. */
+    static final long WRITE_LOCK_KEY = 0x4C46544B53L; // "LFTKS"
+
+    /**
+     * Append one event and confirm the resulting state by reading it back.
+     *
+     * <p>The INSERT takes a transaction-scoped advisory lock first, so concurrent engage/release writes are serialised
+     * and the row with the highest id is always the last one committed. A failed or unconfirmed write is never
+     * reported as success: an INSERT that does not report exactly one row throws, and a release whose read-back is
+     * not "released" throws {@link KillSwitchWriteException} (the switch then stays, or reads as, ENGAGED).</p>
+     */
     private State append(boolean engaged, String reason, String actor) {
         if (reason == null || reason.isBlank()) throw new IllegalArgumentException("A reason is required.");
-        String who = actor == null || actor.isBlank() ? "unknown" : actor;
+        String who = actor == null || actor.isBlank() ? "unknown" : actor.trim();
+        if (reason.trim().length() > 500) throw new IllegalArgumentException("Reason must be at most 500 characters.");
+        if (who.length() > 64) throw new IllegalArgumentException("Actor must be at most 64 characters.");
         Instant now = clock.instant();
-        jdbc.update("INSERT INTO risk.kill_switch_events (engaged, reason, actor, created_at) VALUES (?, ?, ?, ?)",
-                engaged, reason.trim(), who, Timestamp.from(now));
+        int rows;
+        try {
+            rows = jdbc.update("""
+                    WITH lock AS (SELECT pg_advisory_xact_lock(?))
+                    INSERT INTO risk.kill_switch_events (engaged, reason, actor, created_at)
+                    SELECT ?, ?, ?, ? FROM lock
+                    """, WRITE_LOCK_KEY, engaged, reason.trim(), who, Timestamp.from(now));
+        } catch (RuntimeException e) {
+            log.error("Kill switch {} by {} FAILED to persist: {}", engaged ? "ENGAGE" : "RELEASE", who, e.getMessage());
+            throw new KillSwitchWriteException("Kill switch " + (engaged ? "engage" : "release") + " was not recorded: "
+                    + e.getMessage() + (engaged ? " (state reads as ENGAGED while the database is unavailable)" : ""), e);
+        }
+        if (rows != 1) {
+            throw new KillSwitchWriteException("Kill switch " + (engaged ? "engage" : "release") + " insert reported " + rows
+                    + " rows instead of 1; state not changed by this request.", null);
+        }
+        State after = state();
+        if (after.engaged() != engaged) {
+            throw new KillSwitchWriteException("Kill switch " + (engaged ? "engage" : "release") + " was written but the read-back"
+                    + " state is " + (after.engaged() ? "ENGAGED" : "RELEASED") + " (" + after.reason() + ").", null);
+        }
         log.warn("Kill switch {} by {}: {}", engaged ? "ENGAGED" : "RELEASED", who, reason);
-        return state();
+        return after;
+    }
+
+    /** A kill-switch write that did not take effect. Never treat as success. */
+    public static class KillSwitchWriteException extends RuntimeException {
+        public KillSwitchWriteException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 }

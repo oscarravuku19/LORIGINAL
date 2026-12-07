@@ -80,7 +80,7 @@ public class CandidateLifecycleService {
                     + c.expiresAt() + " before risk evaluation.", "lifecycle", null);
             return require(id);
         }
-        RiskDecision d = riskGateway.evaluate(c.toIntent());
+        RiskDecision d = riskGateway.evaluate(repo.intentOf(c));
         UUID decisionId = repo.insertRiskDecision(c.id(), "CANDIDATE", d, now);
         CandidateState next = d.approved() ? CandidateState.RISK_APPROVED : CandidateState.RISK_REJECTED;
         transition(c, next, d.approved() ? "Risk approved: volume " + d.volume() + ", risk " + d.riskPercent() + "%"
@@ -88,11 +88,15 @@ public class CandidateLifecycleService {
         return require(id);
     }
 
-    /** Fresh risk evaluation immediately before execution (stored with purpose PRE_EXECUTION). */
+    /**
+     * Fresh risk evaluation immediately before execution (stored with purpose PRE_EXECUTION). The gateway prepares
+     * the intent against the live quote; the returned decision's entry, SL, TP and volume are the only values
+     * execution may send.
+     */
     @Transactional
     public PreExecutionRisk preExecutionRisk(UUID id) {
         TradeCandidate c = require(id);
-        RiskDecision d = riskGateway.evaluate(c.toIntent());
+        RiskDecision d = riskGateway.evaluate(repo.intentOf(c));
         UUID decisionId = repo.insertRiskDecision(c.id(), "PRE_EXECUTION", d, clock.instant());
         return new PreExecutionRisk(c, d, decisionId);
     }

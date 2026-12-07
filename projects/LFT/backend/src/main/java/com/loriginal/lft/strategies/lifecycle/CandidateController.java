@@ -111,6 +111,9 @@ public class CandidateController {
             return ResponseEntity.status(st).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(e.getMessage()));
+        } catch (com.loriginal.lft.risk.killswitch.PersistentKillSwitch.KillSwitchWriteException e) {
+            // a failed or unconfirmed kill-switch write is never reported as success
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ApiResponse.error(e.getMessage()));
         } catch (DataAccessException e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(ApiResponse.error("Lifecycle storage unavailable (V10 tables are applied only in the test environment): "

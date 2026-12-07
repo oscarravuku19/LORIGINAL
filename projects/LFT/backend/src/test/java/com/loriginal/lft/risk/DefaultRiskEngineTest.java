@@ -29,6 +29,9 @@ class DefaultRiskEngineTest {
 
     private final DefaultRiskEngine engine = new DefaultRiskEngine(RiskParameters.defaults());
 
+    /** Downstream checks that need the sized risk fail closed (UNKNOWN), never count it as zero. */
+    private static final List<String> CANNOT_EVALUATE = List.of("aggregate-open-risk", "currency-exposure", "daily-loss");
+
     private RiskDecision run(Fx fx, TradeIntent i) {
         return engine.evaluate(i, fx.ctx());
     }
@@ -96,7 +99,8 @@ class DefaultRiskEngineTest {
         BrokerAccount a = fx.account;
         fx.account = new BrokerAccount(a.login(), a.server(), a.company(), a.currency(), a.balance(), a.equity(),
                 a.margin(), a.marginFree(), a.marginLevel(), a.leverage(), "REAL", true, true);
-        assertThat(failed(run(fx, buy()))).containsExactly("account");
+        assertThat(failed(run(fx, buy()))).contains("account");
+        assertThat(failed(run(fx, buy()))).containsAll(CANNOT_EVALUATE);
     }
 
     @Test
@@ -105,14 +109,14 @@ class DefaultRiskEngineTest {
         BrokerAccount a = fx.account;
         fx.account = new BrokerAccount(a.login(), a.server(), a.company(), a.currency(), a.balance(), a.equity(),
                 a.margin(), a.marginFree(), a.marginLevel(), a.leverage(), "DEMO", false, true);
-        assertThat(failed(run(fx, buy()))).containsExactly("account");
+        assertThat(failed(run(fx, buy()))).contains("account").containsAll(CANNOT_EVALUATE);
     }
 
     @Test
     void accountCurrencyRestrictionApplies() {
         DefaultRiskEngine eurOnly = new DefaultRiskEngine(RiskFixtures.params(List.of(), false, List.of("EUR")));
         RiskDecision d = eurOnly.evaluate(buy(), new Fx().ctx());
-        assertThat(failed(d)).containsExactly("account");
+        assertThat(failed(d)).contains("account");
         assertThat(check(d, "account").detail()).contains("USD").contains("EUR");
     }
 
@@ -177,8 +181,9 @@ class DefaultRiskEngineTest {
             Fx fx = new Fx().spec(mutation);
             RiskDecision d = run(fx, buy());
             assertThat(d.approved()).as(name).isFalse();
-            assertThat(failed(d)).as(name).containsExactly("instrument-spec");
+            assertThat(failed(d)).as(name).contains("instrument-spec");
             assertThat(d.volume()).as(name).isNull();
+            assertThat(failed(d)).as(name).containsAnyElementsOf(CANNOT_EVALUATE);
         });
     }
 
@@ -187,7 +192,7 @@ class DefaultRiskEngineTest {
         Fx fx = new Fx();
         fx.omitEurSpec = true;
         RiskDecision d = run(fx, buy());
-        assertThat(failed(d)).containsExactly("instrument-spec");
+        assertThat(failed(d)).contains("instrument-spec");
         assertThat(check(d, "instrument-spec").detail()).contains("no spec");
     }
 
@@ -197,7 +202,7 @@ class DefaultRiskEngineTest {
         RiskDecision d = run(fx, buy());
         assertThat(d.approved()).isTrue();
         assertThat(d.volume()).isEqualByComparingTo("0.12");
-        assertThat(check(d, "instrument-spec").detail()).contains("used trade_tick_value");
+        assertThat(check(d, "instrument-spec").detail()).contains("validated").contains("trade_tick_value");
     }
 
     @Test
@@ -221,7 +226,7 @@ class DefaultRiskEngineTest {
                 intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "0", "1.10410"),
                 intent("EURUSD", TradeIntent.Side.SELL, "1.10000", "1.10200", "-1"))) {
             RiskDecision d = run(new Fx(), i);
-            assertThat(failed(d)).containsExactly("stops-present");
+            assertThat(failed(d)).contains("stops-present");
             assertThat(d.checks()).extracting(RiskDecision.RiskCheck::name)
                     .doesNotContain("stops-side", "position-sizing", "reward-risk");
             assertThat(d.volume()).isNull();
@@ -230,22 +235,25 @@ class DefaultRiskEngineTest {
 
     @Test
     void stopsOnTheWrongSideAreRejected() {
-        // BUY: SL must be below bid, TP above ask (strictly)
+        // BUY: SL must be below bid, TP above ask (strictly); the unsized trade then fails the dependent limits closed
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.10100", "1.10410"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.10000", "1.10410"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.09810", "1.10005"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.09810", "1.10010"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
         // SELL mirrored: SL above ask, TP below bid
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.SELL, "1.10000", "1.09900", "1.09600"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.SELL, "1.10000", "1.10010", "1.09600"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
         assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.SELL, "1.10000", "1.10200", "1.10100"))))
-                .containsExactly("stops-side");
+                .contains("stops-side");
+        // the wrong-side cases all fail closed downstream as well
+        assertThat(failed(run(new Fx(), intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.10100", "1.10410"))))
+                .containsAll(CANNOT_EVALUATE);
     }
 
     @Test
@@ -383,7 +391,19 @@ class DefaultRiskEngineTest {
         assertThat(failed(d)).containsExactly("position-sizing");
         assertThat(d.volume()).isNull();
         assertThat(d.riskAmount()).isNull();
-        assertThat(check(d, "position-sizing").detail()).contains("below volume_min 0.5");
+        assertThat(check(d, "position-sizing").detail()).contains("minimum lot 0.5").contains("would risk 100")
+                .contains("> risk budget 25").contains("not rounded up");
+    }
+
+    /** A minimum lot whose rounded-up risk exceeds the budget is rejected with the explicit reason (never rounded up). */
+    @Test
+    void minimumLotExceedingTheRiskBudgetIsRejectedExplicitly() {
+        // 0.13 lots x 200/lot = 26 > 25: floor(25/200/0.01) = 0.12... use volMin 0.13
+        Fx fx = new Fx().spec(s -> s.volMin = d("0.13"));
+        RiskDecision d = run(fx, buy());
+        assertThat(failed(d)).containsExactly("position-sizing");
+        assertThat(check(d, "position-sizing").detail())
+                .contains("minimum lot 0.13").contains("26").contains("risk budget");
     }
 
     @Test
@@ -392,7 +412,11 @@ class DefaultRiskEngineTest {
         fx.account = RiskFixtures.account("100", "100");
         fx.dayStart = d("100");
         RiskDecision d = run(fx, buy());
-        assertThat(failed(d)).containsExactly("position-sizing");
+        assertThat(failed(d)).contains("position-sizing");
+        // the unsized new trade makes the downstream limits fail closed (cannot evaluate), never zero
+        assertThat(failed(d)).contains("currency-exposure", "daily-loss", "aggregate-open-risk");
+        assertThat(check(d, "currency-exposure").detail()).contains("cannot evaluate");
+        assertThat(check(d, "daily-loss").detail()).contains("cannot evaluate");
     }
 
     @Test
@@ -450,16 +474,16 @@ class DefaultRiskEngineTest {
         Fx fx = withGbp();
         fx.positions.add(position(7, "GBPUSD", "BUY", "0.01", "1.30000", null, "0", "0"));
         RiskDecision d = run(fx, buy());
-        assertThat(failed(d)).containsExactly("open-position-stops", "aggregate-open-risk");
+        assertThat(failed(d)).containsExactly("open-position-stops", "aggregate-open-risk", "currency-exposure");
         assertThat(check(d, "open-position-stops").detail()).contains("GBPUSD#7");
-        assertThat(d.checks()).extracting(RiskDecision.RiskCheck::name).doesNotContain("currency-exposure");
+        assertThat(check(d, "currency-exposure").detail()).contains("cannot evaluate").contains("UNKNOWN");
     }
 
     @Test
     void openPositionWithUnknownSpecCannotBeValued() {
         Fx fx = new Fx();
         fx.positions.add(position(8, "GBPUSD", "BUY", "0.01", "1.30000", "1.29800", "0", "0"));
-        assertThat(failed(run(fx, buy()))).containsExactly("aggregate-open-risk");
+        assertThat(failed(run(fx, buy()))).containsExactly("aggregate-open-risk", "currency-exposure");
     }
 
     @Test
@@ -473,14 +497,26 @@ class DefaultRiskEngineTest {
     }
 
     @Test
-    void currencyExposureLimitCountsBothLegs() {
+    void currencyExposureLimitCountsBothLegsDirectionAware() {
         Fx fx = withGbp();
-        // 30 + 24 = 54 <= 75 aggregate, but USD (profit leg of both pairs) 54 > 50
+        // aggregate 54 <= 75, but the shared SHORT USD leg 30 + 24 = 54 > 50
         fx.positions.add(position(1, "GBPUSD", "BUY", "0.15", "1.30000", "1.29800", "0", "0"));
         RiskDecision d = run(fx, buy());
         assertThat(failed(d)).containsExactly("currency-exposure");
-        assertThat(check(d, "currency-exposure").detail()).contains("USD: existing=30").contains("total=54")
-                .contains("EUR: existing=0");
+        assertThat(check(d, "currency-exposure").detail()).contains("USD SHORT: existing same-direction risk=30")
+                .contains("= 54 > 50").contains("not netted").contains("net notional");
+    }
+
+    /** An existing SELL of the profit currency does not net against the new BUY's SHORT USD leg. */
+    @Test
+    void oppositeDirectionLegsGetNoNettingCredit() {
+        Fx fx = withGbp();
+        // a GBPUSD SELL is SHORT GBP / LONG USD: 30 LONG USD existing
+        fx.positions.add(position(1, "GBPUSD", "SELL", "0.15", "1.30000", "1.30200", "0", "0"));
+        // the new EURUSD BUY is SHORT USD 24: same-direction SHORT USD = 0, so it passes the USD leg
+        RiskDecision d = run(fx, buy());
+        assertThat(d.approved()).as(d.reasons().toString()).isTrue();
+        assertThat(check(d, "currency-exposure").detail()).contains("USD SHORT: existing same-direction risk=0").contains("24 <= 50");
     }
 
     @Test
@@ -596,6 +632,17 @@ class DefaultRiskEngineTest {
         RiskDecision d = run(fx, intent("EURUSD", TradeIntent.Side.BUY, "1.10010", "1.09810", "1.10300"));
         assertThat(failed(d)).containsExactly("kill-switch", "reward-risk", "daily-loss");
         assertThat(d.reasons()).hasSize(3);
+    }
+
+    /** When sizing itself fails, every dependent limit fails closed instead of counting the new risk as zero. */
+    @Test
+    void unsizedTradeFailsTheDependentLimitsClosed() {
+        Fx fx = new Fx().spec(s -> s.volMin = d("0.50"));
+        RiskDecision d = run(fx, buy());
+        assertThat(failed(d)).containsExactly("position-sizing", "aggregate-open-risk", "currency-exposure", "daily-loss");
+        assertThat(check(d, "aggregate-open-risk").detail()).contains("UNKNOWN").contains("not sized");
+        assertThat(check(d, "currency-exposure").detail()).contains("cannot evaluate");
+        assertThat(check(d, "daily-loss").detail()).contains("cannot evaluate the new trade");
     }
 
     @Test

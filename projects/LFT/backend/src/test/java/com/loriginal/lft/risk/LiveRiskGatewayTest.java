@@ -81,9 +81,9 @@ class LiveRiskGatewayTest {
     }
 
     @Test
-    void realizedPnlSumsOnlyClosingDealsWithCommissionSwapAndFee() {
+    void realizedPnlCountsClosingDealsEntryCostsAndCostDeals() {
         when(broker.deals(any(), any())).thenReturn(List.of(
-                deal(1, "IN", "0", "-3", "0", "-1"),                 // opening deal ignored
+                deal(1, "IN", "0", "-3", "0", "-1"),                 // opening deal: entry commission + fee = -4
                 deal(2, "OUT", "10", "-1", "-0.5", "-0.25"),         // 8.25
                 deal(3, "INOUT", "-4", null, null, null),            // -4 (null extras = 0)
                 deal(4, "OUT_BY", "2", "-0.5", "0", "0"),            // 1.5
@@ -94,8 +94,8 @@ class LiveRiskGatewayTest {
                 .evaluate(i.getArgument(0), i.getArgument(1)));
         gateway(spy).evaluate(buy());
 
-        assertThat(ctx.getValue().realizedPnlToday()).isEqualByComparingTo("5.75");
-        assertThat(ctx.getValue().dayStartBalance()).isEqualByComparingTo("9994.25");   // 10000 - 5.75
+        assertThat(ctx.getValue().realizedPnlToday()).isEqualByComparingTo("1.75");
+        assertThat(ctx.getValue().dayStartBalance()).isEqualByComparingTo("9998.25");   // 10000 - 1.75
         assertThat(LiveRiskGateway.realizedPnl(List.of())).isEqualByComparingTo(BigDecimal.ZERO);
     }
 

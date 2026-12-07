@@ -72,8 +72,10 @@ export function statusTone(s: string | null | undefined): 'up' | 'down' | 'warn'
     case 'STALE':
     case 'PARTIAL':
     case 'INSUFFICIENT':
+    case 'BLOCKED':
       return 'warn';
     case 'CREATED':
+    case 'STARTING':
       return 'info';
     default:
       return 'neutral';

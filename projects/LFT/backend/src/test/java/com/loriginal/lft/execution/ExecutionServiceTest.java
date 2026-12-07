@@ -2,8 +2,10 @@ package com.loriginal.lft.execution;
 
 import com.loriginal.lft.broker.BrokerAccount;
 import com.loriginal.lft.broker.BrokerStateProvider;
+import com.loriginal.lft.broker.SymbolSpec;
 import com.loriginal.lft.execution.ExecutionService.ExecutionRefusedException;
 import com.loriginal.lft.execution.PythonExecutionClient.ExecutionResult;
+import com.loriginal.lft.risk.RiskParameters;
 import com.loriginal.lft.risk.api.KillSwitch;
 import com.loriginal.lft.risk.api.RiskDecision;
 import com.loriginal.lft.risk.api.TradeIntent;
@@ -14,6 +16,7 @@ import com.loriginal.lft.strategies.lifecycle.CandidateState;
 import com.loriginal.lft.strategies.lifecycle.TradeCandidate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -27,21 +30,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * Risk-to-execution authorization with MOCKED broker and MOCKED Python execution client: no order is ever placed.
- * Proves every refusal happens before the client is called, idempotency, and safe handling of each outcome.
+ * Proves every refusal happens before the client is called, the short-lived authorization matches symbol, side,
+ * SL, TP and volume, the kill switch is re-read before the send, and idempotency holds.
  */
 class ExecutionServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-07T10:05:00Z");
     private static final String ACCOUNT = "116728040@MetaQuotes-Demo";
+    private static final UUID DECISION_ID = UUID.randomUUID();
 
     private KillSwitch killSwitch;
     private CandidateLifecycleService lifecycle;
@@ -59,10 +66,11 @@ class ExecutionServiceTest {
         when(lifecycle.repository()).thenReturn(repo);
         broker = mock(BrokerStateProvider.class);
         when(broker.account()).thenReturn(account("DEMO"));
+        when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10240", "1.10250"));
         client = mock(PythonExecutionClient.class);
         candidate = candidate(CandidateState.RISK_APPROVED, NOW.plusSeconds(3000));
         when(lifecycle.require(candidate.id())).thenReturn(candidate);
-        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, decision(true), UUID.randomUUID()));
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, approval(), DECISION_ID));
         when(repo.insertExecutionRequest(any(), any(), any(), anyString(), anyString(), any(), any(), any(), any(), any(), anyString(), any()))
                 .thenReturn(true);
     }
@@ -72,21 +80,41 @@ class ExecutionServiceTest {
                 BigDecimal.ZERO, new BigDecimal("100000"), null, 100, mode, true, true);
     }
 
+    /** Live EURUSD quote (tick 0.00001, stops level 0). */
+    private static SymbolSpec quote(String bid, String ask) {
+        return new SymbolSpec("EURUSD", 5, new BigDecimal("0.00001"), new BigDecimal("0.00001"), BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, new BigDecimal("100000"), new BigDecimal("0.01"), new BigDecimal("100"), new BigDecimal("0.01"),
+                "EUR", "USD", "EUR", 0, 0, 10, "FULL", 1, new BigDecimal(bid), new BigDecimal(ask), 1_796_810_400_000L);
+    }
+
     private static TradeCandidate candidate(CandidateState s, Instant expires) {
-        return new TradeCandidate(UUID.fromString("3f2a8c10-0000-4000-8000-000000000001"), "trend-pullback-v1", "1.0.0", "{}",
+        return new TradeCandidate(UUID.fromString("3f2a8c10-0000-4000-8000-000000000001"), "trend-pullback-v1", "1.1.0", "{}",
                 "EURUSD", "H1", NOW.minusSeconds(3900), NOW.minusSeconds(300), 1L, TradeIntent.Side.BUY, new BigDecimal("1.10250"),
                 new BigDecimal("1.09985"), new BigDecimal("1.10780"), new BigDecimal("2.00"), "{}", s, expires, null, NOW, NOW);
     }
 
-    private static RiskDecision decision(boolean ok) {
-        return new RiskDecision(ok ? RiskDecision.Outcome.APPROVED : RiskDecision.Outcome.REJECTED, "EURUSD", TradeIntent.Side.BUY,
-                ok ? new BigDecimal("0.94") : null, null, null, null, "USD", List.of(), ok ? List.of() : List.of("daily-loss: limit reached"),
-                Map.of(), NOW);
+    /** The PRE_EXECUTION approval: only its entry, SL, TP and volume may be sent. */
+    private static RiskDecision approval() {
+        return new RiskDecision(RiskDecision.Outcome.APPROVED, "EURUSD", TradeIntent.Side.BUY, new BigDecimal("0.94"),
+                null, null, null, "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
+                new BigDecimal("1.09985"), new BigDecimal("1.10780"));
+    }
+
+    private static RiskDecision rejected() {
+        return new RiskDecision(RiskDecision.Outcome.REJECTED, "EURUSD", TradeIntent.Side.BUY, null, null, null, null, "USD",
+                List.of(), List.of("daily-loss: limit reached"), Map.of(), NOW, null, null, null);
+    }
+
+    /** A decision that does not match this candidate. */
+    private static RiskDecision mismatched(String symbol, TradeIntent.Side side, BigDecimal sl, BigDecimal tp, BigDecimal entry,
+                                          Instant evaluatedAt) {
+        return new RiskDecision(RiskDecision.Outcome.APPROVED, symbol, side, new BigDecimal("0.94"), null, null, null, "USD",
+                List.of(), List.of(), Map.of(), evaluatedAt, entry, sl, tp);
     }
 
     private ExecutionService service(boolean enabled, String token, List<String> allowed) {
         return new ExecutionService(new ExecutionProperties(enabled, allowed, token, 10, 770001, 60), killSwitch, lifecycle, broker,
-                client, Clock.fixed(NOW, ZoneOffset.UTC));
+                client, Clock.fixed(NOW, ZoneOffset.UTC), RiskParameters.defaults());
     }
 
     private ExecutionService enabled() {
@@ -141,9 +169,120 @@ class ExecutionServiceTest {
 
     @Test
     void freshRiskRejectionBlocksExecution() {
-        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, decision(false), UUID.randomUUID()));
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, rejected(), DECISION_ID));
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("Pre-execution risk check REJECTED");
         verifyNoInteractions(client);
+    }
+
+    // ── authorization (requirement G) ────────────────────────────────────────
+
+    @Test
+    void approvalForAnotherSymbolSideOrWithMissingLevelsDoesNotAuthorizeThisOrder() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("GBPUSD", TradeIntent.Side.BUY, new BigDecimal("1.09985"), new BigDecimal("1.10780"),
+                        new BigDecimal("1.10250"), NOW), DECISION_ID));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("does not authorize").hasMessageContaining("symbol");
+
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("EURUSD", TradeIntent.Side.SELL, new BigDecimal("1.09985"), new BigDecimal("1.10780"),
+                        new BigDecimal("1.10250"), NOW), DECISION_ID));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("does not authorize").hasMessageContaining("side");
+
+        // approval without the validated entry/SL/TP
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("EURUSD", TradeIntent.Side.BUY, null, null, null, NOW), DECISION_ID));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("does not authorize").hasMessageContaining("validated entry/SL/TP");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void staleApprovalDoesNotAuthorize() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("EURUSD", TradeIntent.Side.BUY, new BigDecimal("1.09985"), new BigDecimal("1.10780"),
+                        new BigDecimal("1.10250"), NOW.minusSeconds(60)), DECISION_ID));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("does not authorize").hasMessageContaining("within 10 s");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void approvedStopLooserThanTheStructuralStopIsRefused() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("EURUSD", TradeIntent.Side.BUY, new BigDecimal("1.09800"), new BigDecimal("1.10780"),
+                        new BigDecimal("1.10250"), NOW), DECISION_ID));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Authorization refused").hasMessageContaining("structural SL");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void quoteMovedAfterApprovalIsRefused() {
+        when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10490", "1.10500"));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Authorization refused").hasMessageContaining("quote moved");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void quoteUnavailableAtAuthorizationIsRefused() {
+        when(broker.symbolSpec("EURUSD")).thenThrow(new RuntimeException("python down"));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("Quote unavailable");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void accountModeChangedAfterTheFirstReadIsRefused() {
+        when(broker.account()).thenReturn(account("DEMO"), account("REAL"));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Authorization refused").hasMessageContaining("trade_mode");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void killSwitchEngagedAfterApprovalRefusesBeforeAnythingIsRecorded() {
+        when(killSwitch.state()).thenReturn(new KillSwitch.State(false, "released", "op", NOW),
+                new KillSwitch.State(true, "operator hit the switch", "op", NOW));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Kill switch is ENGAGED before recording");
+        verify(repo, never()).insertExecutionRequest(any(), any(), any(), anyString(), anyString(), any(), any(), any(), any(),
+                any(), anyString(), any());
+        verify(lifecycle, never()).transition(any(), any(), anyString(), anyString(), any());
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void killSwitchUnreadableBeforeRecordingIsRefused() {
+        when(killSwitch.state()).thenReturn(new KillSwitch.State(false, "released", "op", NOW))
+                .thenThrow(new IllegalStateException("db down"));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Kill switch unreadable before recording");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void killSwitchEngagedAtTheFinalGateSendsNothingAndFailsTheCandidate() {
+        when(killSwitch.state()).thenReturn(new KillSwitch.State(false, "released", "op", NOW),
+                new KillSwitch.State(false, "released", "op", NOW),
+                new KillSwitch.State(true, "switched between approval and send", "op", NOW));
+        ExecutionService.ExecutionOutcome o = enabled().execute(candidate.id(), "op");
+        verifyNoInteractions(client);
+        verify(lifecycle).transition(any(), eq(CandidateState.FAILED),
+                argThat((String r) -> r.contains("Kill switch ENGAGED")), eq("execution"), any());
+        assertThat(o.notes()).anyMatch(n -> n.contains("Kill switch ENGAGED"));
+    }
+
+    @Test
+    void killSwitchUnreadableAtTheFinalGateSendsNothing() {
+        when(killSwitch.state()).thenReturn(new KillSwitch.State(false, "released", "op", NOW),
+                new KillSwitch.State(false, "released", "op", NOW))
+                .thenThrow(new IllegalStateException("db down"));
+        enabled().execute(candidate.id(), "op");
+        verifyNoInteractions(client);
+        verify(lifecycle).transition(any(), eq(CandidateState.FAILED),
+                argThat((String r) -> r.contains("unreadable")), eq("execution"), any());
     }
 
     @Test
@@ -157,14 +296,25 @@ class ExecutionServiceTest {
     // ── outcomes (mocked client) ───────────────────────────────────────────
 
     @Test
-    void verifiedFillBecomesExecutedWithTheFreshRiskVolumeAndDeterministicClientId() {
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    void verifiedFillSendsExactlyTheAuthorizedLevelsVolumeAndExpectedPrice() {
         when(client.send(any(), eq("t0ken"))).thenReturn(result("FILLED", true));
         enabled().execute(candidate.id(), "op");
 
-        verify(client).send(org.mockito.ArgumentMatchers.argThat(m -> "0.94".equals(m.get("volume"))
-                && "lft-3f2a8c10000040008000".equals(m.get("client_order_id")) && "1.09985".equals(m.get("sl"))
-                && "1.1078".equals(m.get("tp"))), eq("t0ken"));
-        verify(lifecycle).transition(eq(candidate), eq(CandidateState.EXECUTION_PENDING), anyString(), eq("op"), any());
+        ArgumentCaptor<Map> cap = ArgumentCaptor.forClass(Map.class);
+        verify(client).send(cap.capture(), eq("t0ken"));
+        Map<String, Object> sent = (Map<String, Object>) cap.getValue();
+        assertThat(sent.get("volume")).isEqualTo("0.94");
+        assertThat(sent.get("sl")).isEqualTo("1.09985");
+        assertThat(sent.get("tp")).isEqualTo("1.1078");
+        assertThat(sent.get("expected_price")).isEqualTo("1.1025");
+        assertThat(sent.get("client_order_id")).isEqualTo("lft-3f2a8c10000040008000");
+
+        ArgumentCaptor<Map> audit = ArgumentCaptor.forClass(Map.class);
+        verify(lifecycle).transition(eq(candidate), eq(CandidateState.EXECUTION_PENDING), anyString(), eq("op"), audit.capture());
+        Map<String, Object> payload = (Map<String, Object>) audit.getValue();
+        assertThat(payload.get("authorization")).isEqualTo("ISSUED");
+        assertThat(payload).containsKeys("riskDecisionId", "volume", "stopLoss", "takeProfit", "approvedEntry", "expiresAt");
         verify(lifecycle).transition(any(), eq(CandidateState.EXECUTED), anyString(), eq("execution"), any());
         verify(killSwitch, never()).engage(anyString(), anyString());
     }
@@ -173,7 +323,7 @@ class ExecutionServiceTest {
     void fillWithoutVerifiedProtectionEngagesTheKillSwitch() {
         when(client.send(any(), anyString())).thenReturn(result("FILLED", false));
         ExecutionService.ExecutionOutcome o = enabled().execute(candidate.id(), "op");
-        verify(killSwitch).engage(org.mockito.ArgumentMatchers.contains("no verified SL/TP"), eq("execution"));
+        verify(killSwitch).engage(argThat((String r) -> r.contains("verified SL/TP")), eq("execution"));
         assertThat(o.notes()).anyMatch(n -> n.contains("Kill switch ENGAGED"));
     }
 
@@ -191,7 +341,7 @@ class ExecutionServiceTest {
         assertThat(o.notes()).anyMatch(n -> n.contains("stays EXECUTION_PENDING"));
         verify(lifecycle, never()).transition(any(), eq(CandidateState.FAILED), anyString(), anyString(), any());
         verify(lifecycle, never()).transition(any(), eq(CandidateState.EXECUTED), anyString(), anyString(), any());
-        verify(client, org.mockito.Mockito.times(1)).send(any(), anyString());
+        verify(client, times(1)).send(any(), anyString());
     }
 
     @Test

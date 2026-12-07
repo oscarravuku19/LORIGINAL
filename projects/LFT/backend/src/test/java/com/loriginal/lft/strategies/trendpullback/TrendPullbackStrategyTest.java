@@ -2,6 +2,7 @@ package com.loriginal.lft.strategies.trendpullback;
 
 import com.loriginal.lft.strategies.StrategyFixtures;
 import com.loriginal.lft.strategies.StrategyFixtures.H1;
+import com.loriginal.lft.strategies.engine.Bar;
 import com.loriginal.lft.strategies.engine.DataQuality;
 import com.loriginal.lft.strategies.engine.DataStatus;
 import com.loriginal.lft.strategies.engine.MarketSnapshot;
@@ -248,5 +249,119 @@ class TrendPullbackStrategyTest {
                 p.pullbackToleranceAtr(), 14, p.rsiBuyMin(), p.rsiBuyMax(), p.rsiSellMin(), p.rsiSellMax(), true, 14,
                 p.stopBufferAtr(), p.minStopAtr(), p.maxStopAtr(), p.rewardRiskRatio(), 100, 200))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("trendBarsToFetch");
+    }
+
+    // ── pullback episodes (requirement B) ─────────────────────────────────
+
+    /**
+     * A deep low from an OLDER, separate episode (3 bars back, separated by a non-touching bar) must NOT set
+     * the structural stop: the episode ends at the most recent touch (back 1) and the extreme comes from that
+     * episode and the confirmation bar only.
+     */
+    @Test
+    void olderUnrelatedDeepLowIsIgnored() {
+        H1 f = H1.buy();
+        f.at(3, "1.09900", "1.10000", "1.09990", "1.09995");   // deep low, but a SEPARATE older episode
+        f.at(2, "1.10150", "1.10200", "1.10140", "1.10160");   // does not touch: separates the episodes
+        f.at(1, "1.10100", "1.10200", "1.10010", "1.10180");   // the most recent touch
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
+
+        assertThat(d.status()).isEqualTo(Status.CANDIDATE);
+        // extreme 1.10010 (episode back 1 + confirmation), NOT the 1.09990 deep low 3 bars back
+        assertThat(d.stopLoss()).isEqualByComparingTo("1.09985");
+        assertThat(check(d, "pullback").detail()).contains("episode").contains("1.1001");
+    }
+
+    /** Touches on consecutive bars form ONE episode; the extreme spans all of its bars. */
+    @Test
+    void multipleConsecutiveTouchesFormOneEpisode() {
+        H1 f = H1.buy();
+        f.at(4, "1.10050", "1.10200", "1.10020", "1.10100");   // touches (low within tolerance)
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
+
+        assertThat(d.status()).isEqualTo(Status.CANDIDATE);
+        assertThat(d.stopLoss()).isEqualByComparingTo("1.09985");   // extreme still the 1.10010 pullback low
+        assertThat(check(d, "pullback").detail()).contains("2 bar(s)");
+    }
+
+    /** A touch by the confirmation bar alone is not a pullback. */
+    @Test
+    void confirmationBarTouchAloneIsNotAPullback() {
+        H1 f = H1.buy().pullback("1.10200", "1.10300", "1.10150", "1.10250");   // remove the window touch
+        f.last("1.10100", "1.10280", "1.10010", "1.10250");                      // confirmation bar touches
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
+
+        assertThat(d.status()).isEqualTo(Status.NO_TRADE);
+        assertThat(check(d, "pullback").passed()).isFalse();
+        assertThat(check(d, "pullback").detail()).contains("only the confirmation bar touched");
+    }
+
+    /** An episode still touching at the start of the window is ambiguous and rejected. */
+    @Test
+    void episodeReachingPastTheWindowStartIsAmbiguous() {
+        H1 f = H1.buy();
+        for (int back = 1; back <= 5; back++) {
+            f.at(back, "1.10050", "1.10200", "1.10020", "1.10100");   // touches at backs 1..5
+        }
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
+
+        assertThat(d.status()).isEqualTo(Status.NO_TRADE);
+        assertThat(check(d, "pullback").passed()).isFalse();
+        assertThat(check(d, "pullback").detail()).containsAnyOf("started before", "unavailable or has no EMA_20",
+                "incomplete episode");
+    }
+
+    /** The window edge itself is fine when the bar before it exists and does not touch. */
+    @Test
+    void episodeTouchingTheWholeWindowButBoundedIsAccepted() {
+        H1 f = H1.buy();
+        for (int back = 1; back <= 4; back++) {
+            f.at(back, "1.10050", "1.10200", "1.10020", "1.10100");   // backs 1..4 touch, back 5 does not
+        }
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
+
+        assertThat(d.status()).isEqualTo(Status.CANDIDATE);
+        assertThat(check(d, "pullback").detail()).contains("4 bar(s)");
+    }
+
+    /** Fewer bars than the pullback window is DATA_NOT_VALID, never a signal. */
+    @Test
+    void fewerBarsThanThePullbackWindowIsDataNotValid() {
+        H1 full = H1.buy();
+        List<Bar> shortBars = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            String[] x = full.ohlc.get(StrategyFixtures.H1_BARS - 4 + i);
+            shortBars.add(StrategyFixtures.bar(StrategyFixtures.H1_LAST_OPEN.minusSeconds(3600L * (3 - i)), 3600,
+                    x[0], x[1], x[2], x[3]));
+        }
+        Map<String, List<BigDecimal>> ind = new HashMap<>();
+        ind.put("EMA_20", java.util.Collections.nCopies(4, new BigDecimal("1.10000")));
+        ind.put("RSI_14", java.util.Arrays.asList(null, new BigDecimal("50"), new BigDecimal("48"), new BigDecimal("55")));
+        ind.put("ATR_14", java.util.Collections.nCopies(4, new BigDecimal("0.00100")));
+        MarketSnapshot h1 = new MarketSnapshot("EURUSD", "H1", shortBars, ind,
+                StrategyFixtures.valid(4, StrategyFixtures.H1_LAST_OPEN.minusSeconds(3 * 3600), 3600));
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), h1);
+
+        assertThat(d.status()).isEqualTo(Status.DATA_NOT_VALID);
+        assertThat(d.reasons()).anyMatch(r -> r.contains("fewer bars than the pullback window"));
+    }
+
+    /** A missing EMA value inside the episode window is DATA_NOT_VALID. */
+    @Test
+    void missingEmaInsideTheWindowIsDataNotValid() {
+        H1 f = H1.buy();
+        f.emaNullBacks.add(2);
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), f.snapshot());
+        assertThat(d.status()).isEqualTo(Status.DATA_NOT_VALID);
+        assertThat(d.reasons()).anyMatch(r -> r.contains("EMA_20 undefined 2 bar(s) before"));
+    }
+
+    /** The candidate publishes the preparation hints the quote-aware preparer needs. */
+    @Test
+    void candidatePublishesRewardRiskTargetAndMaxStopDistance() {
+        StrategyDecision d = eval(StrategyFixtures.h4(true, "1.10500"), H1.buy().snapshot());
+        assertThat(d.status()).isEqualTo(Status.CANDIDATE);
+        assertThat(d.indicators().get(TrendPullbackStrategy.RISK_REWARD_RISK_TARGET)).isEqualByComparingTo("2.0");
+        assertThat(d.indicators().get(TrendPullbackStrategy.RISK_MAX_STOP_DISTANCE)).isEqualByComparingTo("0.003");
     }
 }

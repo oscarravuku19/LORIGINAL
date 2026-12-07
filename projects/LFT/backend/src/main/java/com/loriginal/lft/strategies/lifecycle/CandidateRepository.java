@@ -36,6 +36,30 @@ public class CandidateRepository {
         return json.writeValueAsString(o);
     }
 
+    /**
+     * The candidate as a trade intent, including the strategy's preparation hints (reward:risk target and maximum stop
+     * distance) read from the stored strategy decision. Missing or unreadable hints stay null; the preparer then
+     * rejects (fails closed) rather than guessing.
+     */
+    public TradeIntent intentOf(TradeCandidate c) {
+        TradeIntent base = c.toIntent();
+        try {
+            tools.jackson.databind.JsonNode ind = json.readTree(c.strategyDecisionJson()).path("indicators");
+            return base.withHints(decimal(ind, com.loriginal.lft.risk.TradeIntents.REWARD_RISK_TARGET_KEY),
+                    decimal(ind, com.loriginal.lft.risk.TradeIntents.MAX_STOP_DISTANCE_KEY));
+        } catch (RuntimeException e) {
+            return base;
+        }
+    }
+
+    private static BigDecimal decimal(tools.jackson.databind.JsonNode node, String key) {
+        tools.jackson.databind.JsonNode v = node.get(key);
+        if (v == null || !v.isNumber()) {
+            return null;
+        }
+        return new BigDecimal(v.toString());
+    }
+
     // ── candidates ───────────────────────────────────────────────────────────
 
     /** Insert unless the same (strategy, symbol, timeframe, signal bar) exists. Returns false on duplicate. */

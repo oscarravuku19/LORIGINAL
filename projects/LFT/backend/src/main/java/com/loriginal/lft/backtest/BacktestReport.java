@@ -38,9 +38,23 @@ public record BacktestReport(
         List<TradeRecord> trades,
         List<RejectedCandidate> rejectedCandidates,
         List<String> assumptions,
-        List<String> warnings
+        List<String> warnings,
+        Map<String, Metrics> perSide,
+        CostSummary costs,
+        Map<String, String> costModel,
+        Map<String, Integer> rejectionReasons
 ) {
     public static final String RESULT_TYPE = "BACKTEST";
+
+    /**
+     * Cost and holding statistics over all closed trades (account currency). Spread is paid once per trade (BUY at
+     * entry, SELL at exit); slippage on entry and on stop/market exits; swap per the assumed rates (0 when not modelled).
+     *
+     * @param complete false when any cost component is not modelled (see {@code costModel})
+     */
+    public record CostSummary(BigDecimal spread, BigDecimal commission, BigDecimal swap, BigDecimal slippage, BigDecimal total,
+                              BigDecimal averageHoldingHours, BigDecimal averagePlannedRewardRisk, boolean complete) {
+    }
 
     public static final String DISCLAIMER = "BACKTEST on historical MT5 demo-server data with simulated fills, spread, slippage and "
             + "commission. This is not live or demo trading performance and is not proof of profitability. Past simulated results do "
@@ -117,8 +131,22 @@ public record BacktestReport(
             BigDecimal plannedRisk,
             BigDecimal rMultiple,
             String session,
-            RiskSummary risk
+            RiskSummary risk,
+            BigDecimal spreadCost,
+            BigDecimal slippageCost,
+            BigDecimal swap,
+            BigDecimal holdingHours
     ) {
+        /** Trade without a cost breakdown (costs 0, holding time from the timestamps). */
+        public TradeRecord(int number, String symbol, String side, Instant signalBarCloseUtc, Instant entryTimeUtc, BigDecimal entryPrice,
+                           Instant exitTimeUtc, BigDecimal exitPrice, BigDecimal volume, BigDecimal stopLoss, BigDecimal takeProfit,
+                           String exitReason, int barsHeld, BigDecimal grossPnl, BigDecimal commission, BigDecimal netPnl,
+                           BigDecimal plannedRisk, BigDecimal rMultiple, String session, RiskSummary risk) {
+            this(number, symbol, side, signalBarCloseUtc, entryTimeUtc, entryPrice, exitTimeUtc, exitPrice, volume, stopLoss, takeProfit,
+                    exitReason, barsHeld, grossPnl, commission, netPnl, plannedRisk, rMultiple, session, risk, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.valueOf(java.time.Duration.between(entryTimeUtc, exitTimeUtc).toMinutes())
+                            .divide(BigDecimal.valueOf(60), 2, java.math.RoundingMode.HALF_EVEN));
+        }
     }
 
     /** A strategy candidate that did not become a trade. {@code stage}: RISK, FILL, NO_NEXT_BAR or INVALID_CANDIDATE. */

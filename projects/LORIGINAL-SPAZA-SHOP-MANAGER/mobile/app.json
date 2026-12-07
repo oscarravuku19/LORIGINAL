@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Spaza Shop Manager",
+    "slug": "loriginal-spaza-shop-manager",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {"supportsTablet": true, "bundleIdentifier": "za.co.loriginal.spazashopmanager"},
+    "android": {"package": "za.co.loriginal.spazashopmanager", "adaptiveIcon": {"backgroundColor": "#1e1e1c"}}
+  }
+}

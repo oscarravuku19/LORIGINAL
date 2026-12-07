@@ -40,9 +40,19 @@ import static com.loriginal.lft.risk.RiskMath.fmt;
  *   <li>floating-drawdown</li><li>peak-drawdown</li>
  * </ol>
  *
- * <p>Conventions: entry = live ask (BUY) or bid (SELL). Open-position risk is measured from the position open
- * price to its stop. Currency exposure adds a trade's risk to both currency legs of the pair regardless of
- * direction (a deliberately conservative simplification).</p>
+ * <p>Conventions: entry = live ask (BUY) or bid (SELL). The intent is expected to be PREPARED by
+ * {@link TradeIntentPreparer} (take-profit derived from that entry); this engine re-validates it independently and
+ * never adjusts it. Open-position risk is measured from the position open price to its stop.</p>
+ *
+ * <p>Sizing: risk budget = equity x riskPerTradePercent / 100; loss per lot = stop distance / tick_size x
+ * tick_value_loss (the {@code trade_tick_value} fallback only when it validates, see
+ * {@link RiskMath#tickValueFallbackProblem}); volume = floor(budget / loss per lot / step) x step, capped at
+ * volume_max, then reduced until its rounded-up risk is within the budget. If even volume_min exceeds the budget
+ * the trade is rejected; the volume is never rounded up.</p>
+ *
+ * <p>Currency exposure is direction-aware (see {@link CurrencyExposure}). Unknown inputs are explicit
+ * ({@link RiskValue}): a check whose input is UNKNOWN / UNAVAILABLE / INVALID fails with "cannot evaluate", it never
+ * uses zero in its place.</p>
  */
 @Component
 public class DefaultRiskEngine implements RiskEngine {
@@ -53,6 +63,10 @@ public class DefaultRiskEngine implements RiskEngine {
 
     public DefaultRiskEngine(RiskParameters parameters) {
         this.p = parameters;
+    }
+
+    public RiskParameters parameters() {
+        return p;
     }
 
     @Override
@@ -120,7 +134,7 @@ public class DefaultRiskEngine implements RiskEngine {
                     approved ? RiskDecision.Outcome.APPROVED : RiskDecision.Outcome.REJECTED,
                     in.symbol(), in.side(), volume, riskAmount, riskPercent, rewardRisk,
                     acct != null ? acct.currency() : null,
-                    checks, reasons, p.asMap(), ctx.now());
+                    checks, reasons, p.asMap(), ctx.now(), entry, in.stopLoss(), in.takeProfit());
         }
 
         private boolean add(String name, boolean passed, String detail) {
@@ -177,6 +191,11 @@ public class DefaultRiskEngine implements RiskEngine {
             String risk = RiskMath.riskSpecProblem(spec);
             if (risk != null) {
                 problems.add(risk);
+            } else {
+                String fallback = RiskMath.tickValueFallbackProblem(spec, acct == null ? null : acct.currency());
+                if (fallback != null) {
+                    problems.add(fallback);
+                }
             }
             if (spec.volumeMin() == null || spec.volumeMin().signum() <= 0) {
                 problems.add("volume_min missing or not positive");
@@ -200,7 +219,7 @@ public class DefaultRiskEngine implements RiskEngine {
                 return add("instrument-spec", false, in.symbol() + ": " + String.join("; ", problems));
             }
             String fallback = RiskMath.usesTickValueFallback(spec)
-                    ? " (trade_tick_value_loss absent: used trade_tick_value)" : "";
+                    ? " (trade_tick_value_loss absent: used the validated trade_tick_value)" : "";
             return add("instrument-spec", true, in.symbol() + ": tick_size=" + fmt(spec.tradeTickSize())
                     + " tick_value_loss=" + fmt(RiskMath.tickValueLoss(spec)) + fallback + " volume=" + fmt(spec.volumeMin())
                     + ".." + fmt(spec.volumeMax()) + " step=" + fmt(spec.volumeStep()) + " bid=" + fmt(spec.bid())
@@ -324,9 +343,19 @@ public class DefaultRiskEngine implements RiskEngine {
             if (capped) {
                 vol = cap;
             }
+            // perLot is rounded UP; never let the rounded risk exceed the budget
+            while (vol.signum() > 0 && perLot.multiply(vol).setScale(4, RoundingMode.UP).compareTo(targetRisk) > 0) {
+                vol = vol.subtract(step);
+            }
+            BigDecimal minLotRisk = perLot.multiply(spec.volumeMin()).setScale(4, RoundingMode.UP);
             String head = "equity=" + fmt(equity) + " risk%=" + fmt(p.riskPerTradePercent()) + " targetRisk=" + fmt(targetRisk)
                     + " stopDistance=" + fmt(stopDistance) + " riskPerLot=" + fmt(perLot)
                     + " rawLots=" + fmt(targetRisk.divide(perLot, 8, RoundingMode.DOWN)) + " step=" + fmt(step);
+            if (minLotRisk.compareTo(targetRisk) > 0) {
+                add("position-sizing", false, head + " -> minimum lot " + fmt(spec.volumeMin()) + " would risk " + fmt(minLotRisk)
+                        + " > risk budget " + fmt(targetRisk) + " (not rounded up)");
+                return;
+            }
             if (vol.compareTo(spec.volumeMin()) < 0 || vol.signum() <= 0) {
                 add("position-sizing", false, head + " -> volume " + fmt(vol) + " below volume_min "
                         + fmt(spec.volumeMin()) + " (not rounded up)");
@@ -357,77 +386,118 @@ public class DefaultRiskEngine implements RiskEngine {
             add("instrument-count", sameSymbol < p.maxPositionsPerInstrument(),
                     in.symbol() + " open=" + sameSymbol + " max=" + p.maxPositionsPerInstrument());
 
-            // Open risk of existing positions, per currency.
+            // Open risk and currency legs of existing positions (account currency).
             BigDecimal existing = BigDecimal.ZERO;
-            Map<String, BigDecimal> perCurrency = new LinkedHashMap<>();
             List<String> unvalued = new ArrayList<>();
+            List<String> unexposed = new ArrayList<>();
+            List<CurrencyExposure.Leg> existingLegs = new ArrayList<>();
             for (BrokerPosition pos : open) {
                 SymbolSpec ps = pos.symbol() == null ? null : ctx.specs().get(pos.symbol());
+                String ref = pos.symbol() + "#" + pos.ticket();
                 BigDecimal r = RiskMath.positionOpenRisk(pos, ps);
                 if (r == null) {
-                    unvalued.add(pos.symbol() + "#" + pos.ticket());
+                    unvalued.add(ref);
                     continue;
                 }
                 existing = existing.add(r);
-                perCurrency.merge(ps.currencyBase().toUpperCase(), r, BigDecimal::add);
-                perCurrency.merge(ps.currencyProfit().toUpperCase(), r, BigDecimal::add);
+                BigDecimal price = pos.priceCurrent() != null && pos.priceCurrent().signum() > 0 ? pos.priceCurrent() : pos.priceOpen();
+                try {
+                    existingLegs.addAll(CurrencyExposure.legs(ref, "BUY".equalsIgnoreCase(pos.type()), pos.volume(), price, r, ps));
+                } catch (CurrencyExposure.UnvaluableException e) {
+                    unexposed.add(e.getMessage());
+                }
             }
-            BigDecimal newRisk = riskAmount == null ? BigDecimal.ZERO : riskAmount;
-            String newNote = riskAmount == null ? " (new trade not sized: counted as 0)" : "";
-            BigDecimal equity = acct != null && acct.equity() != null && acct.equity().signum() > 0 ? acct.equity() : null;
+            RiskValue newRisk = riskAmount != null ? RiskValue.of(riskAmount)
+                    : RiskValue.unknown("new trade not sized; see the failed checks before position-sizing");
+            RiskValue equity = acct == null || acct.equity() == null ? RiskValue.unavailable("equity not provided")
+                    : acct.equity().signum() <= 0 ? RiskValue.invalid("equity " + fmt(acct.equity()) + " not positive")
+                    : RiskValue.of(acct.equity());
 
             if (!unvalued.isEmpty()) {
-                add("aggregate-open-risk", false, "cannot value open risk (no stop or unusable spec): " + unvalued);
-            } else if (equity == null) {
-                add("aggregate-open-risk", false, "equity unavailable");
+                add("aggregate-open-risk", false, "cannot evaluate: open risk UNKNOWN for " + unvalued + " (no stop or unusable spec)");
+            } else if (!equity.usable()) {
+                add("aggregate-open-risk", false, "cannot evaluate: equity " + equity);
             } else {
-                BigDecimal total = existing.add(newRisk);
-                BigDecimal max = equity.multiply(p.maxAggregateOpenRiskPercent()).movePointLeft(2);
-                add("aggregate-open-risk", total.compareTo(max) <= 0, "existing=" + fmt(existing) + " new=" + fmt(newRisk)
-                        + newNote + " total=" + fmt(total) + " max=" + fmt(max) + " (" + fmt(p.maxAggregateOpenRiskPercent())
-                        + "% of equity " + fmt(equity) + ")");
-            }
-
-            if (specOk && unvalued.isEmpty() && equity != null) {
-                BigDecimal max = equity.multiply(p.maxCurrencyOpenRiskPercent()).movePointLeft(2);
-                List<String> legs = new ArrayList<>(List.of(spec.currencyBase().toUpperCase(), spec.currencyProfit().toUpperCase()));
-                boolean ok = true;
-                StringBuilder sb = new StringBuilder();
-                for (String c : legs.stream().distinct().toList()) {
-                    BigDecimal total = perCurrency.getOrDefault(c, BigDecimal.ZERO).add(newRisk);
-                    ok &= total.compareTo(max) <= 0;
-                    sb.append(c).append(": existing=").append(fmt(perCurrency.getOrDefault(c, BigDecimal.ZERO)))
-                            .append(" +new=").append(fmt(newRisk)).append(" total=").append(fmt(total)).append("; ");
+                BigDecimal max = equity.amount().multiply(p.maxAggregateOpenRiskPercent()).movePointLeft(2);
+                String limits = " max=" + fmt(max) + " (" + fmt(p.maxAggregateOpenRiskPercent()) + "% of equity " + fmt(equity.amount()) + ")";
+                if (!newRisk.usable()) {
+                    add("aggregate-open-risk", false, "cannot evaluate: new-trade risk " + newRisk + "; existing=" + fmt(existing) + limits);
+                } else {
+                    BigDecimal total = existing.add(newRisk.amount());
+                    add("aggregate-open-risk", total.compareTo(max) <= 0, "existing=" + fmt(existing) + " new=" + newRisk
+                            + " total=" + fmt(total) + limits);
                 }
-                add("currency-exposure", ok, sb + "max per currency=" + fmt(max) + " (" + fmt(p.maxCurrencyOpenRiskPercent())
-                        + "% of equity)" + newNote);
             }
 
-            dailyLoss(open, newRisk, newNote);
+            currencyExposure(existingLegs, unvalued, unexposed, newRisk, equity);
+            dailyLoss(open, newRisk);
         }
 
-        private void dailyLoss(List<BrokerPosition> open, BigDecimal newRisk, String newNote) {
-            if (ctx.dayStartBalance() == null || ctx.dayStartBalance().signum() <= 0 || ctx.realizedPnlToday() == null) {
-                add("daily-loss", false, "dayStartBalance/realizedPnlToday unavailable (" + fmt(ctx.dayStartBalance())
-                        + "/" + fmt(ctx.realizedPnlToday()) + ")");
+        private void currencyExposure(List<CurrencyExposure.Leg> existingLegs, List<String> unvalued, List<String> unexposed,
+                                      RiskValue newRisk, RiskValue equity) {
+            String name = "currency-exposure";
+            if (!specOk) {
+                add(name, false, "cannot evaluate: instrument spec for " + in.symbol() + " unusable (see instrument-spec)");
                 return;
             }
+            if (!unvalued.isEmpty() || !unexposed.isEmpty()) {
+                List<String> why = new ArrayList<>();
+                if (!unvalued.isEmpty()) why.add("open risk UNKNOWN for " + unvalued);
+                why.addAll(unexposed);
+                add(name, false, "cannot evaluate: " + String.join("; ", why));
+                return;
+            }
+            if (!equity.usable()) {
+                add(name, false, "cannot evaluate: equity " + equity);
+                return;
+            }
+            if (!newRisk.usable() || volume == null || entry == null) {
+                add(name, false, "cannot evaluate: new-trade risk " + newRisk + " / volume " + fmt(volume));
+                return;
+            }
+            List<CurrencyExposure.Leg> newLegs;
+            try {
+                newLegs = CurrencyExposure.legs("new " + in.symbol(), buy, volume, entry, newRisk.amount(), spec);
+            } catch (CurrencyExposure.UnvaluableException e) {
+                add(name, false, "cannot evaluate: " + e.getMessage());
+                return;
+            }
+            BigDecimal max = equity.amount().multiply(p.maxCurrencyOpenRiskPercent()).movePointLeft(2);
+            CurrencyExposure.Result r = CurrencyExposure.evaluate(existingLegs, newLegs, max);
+            add(name, r.passed(), r.detail() + " max same-direction risk per currency=" + fmt(max) + " ("
+                    + fmt(p.maxCurrencyOpenRiskPercent()) + "% of equity); notional in " + acct.currency());
+        }
+
+        private void dailyLoss(List<BrokerPosition> open, RiskValue newRisk) {
+            List<String> missing = new ArrayList<>();
+            BigDecimal dsb = ctx.dayStartBalance();
+            if (dsb == null) missing.add("day-start balance UNAVAILABLE");
+            else if (dsb.signum() <= 0) missing.add("day-start balance INVALID (" + fmt(dsb) + ")");
+            if (ctx.realizedPnlToday() == null) missing.add("realized P/L today UNAVAILABLE");
             BigDecimal floating = BigDecimal.ZERO;
             for (BrokerPosition pos : open) {
-                if (pos.profit() == null) {
-                    add("daily-loss", false, "floating P/L unavailable for " + pos.symbol() + "#" + pos.ticket());
-                    return;
-                }
-                floating = floating.add(pos.profit()).add(pos.swap() == null ? BigDecimal.ZERO : pos.swap());
+                String ref = pos.symbol() + "#" + pos.ticket();
+                if (pos.profit() == null) missing.add("floating P/L UNAVAILABLE for " + ref);
+                if (pos.swap() == null) missing.add("swap UNAVAILABLE for " + ref);
+                if (pos.profit() != null && pos.swap() != null) floating = floating.add(pos.profit()).add(pos.swap());
+            }
+            if (!missing.isEmpty()) {
+                add("daily-loss", false, "cannot evaluate: " + String.join("; ", missing));
+                return;
             }
             BigDecimal net = ctx.realizedPnlToday().add(floating);
             BigDecimal loss = net.signum() < 0 ? net.negate() : BigDecimal.ZERO;
-            BigDecimal limit = ctx.dayStartBalance().multiply(p.dailyLossLimitPercent()).movePointLeft(2);
-            boolean ok = loss.compareTo(limit) < 0 && loss.add(newRisk).compareTo(limit) <= 0;
-            add("daily-loss", ok, "realized=" + fmt(ctx.realizedPnlToday()) + " floating=" + fmt(floating) + " loss="
-                    + fmt(loss) + " + new risk " + fmt(newRisk) + newNote + " = " + fmt(loss.add(newRisk)) + " limit="
-                    + fmt(limit) + " (" + fmt(p.dailyLossLimitPercent()) + "% of day-start balance "
-                    + fmt(ctx.dayStartBalance()) + ")");
+            BigDecimal limit = dsb.multiply(p.dailyLossLimitPercent()).movePointLeft(2);
+            String base = "realized (incl. commission/swap/fees)=" + fmt(ctx.realizedPnlToday()) + " floating (profit+swap)="
+                    + fmt(floating) + " loss=" + fmt(loss);
+            String lim = " limit=" + fmt(limit) + " (" + fmt(p.dailyLossLimitPercent()) + "% of UTC day-start balance " + fmt(dsb) + ")";
+            if (!newRisk.usable()) {
+                add("daily-loss", false, "cannot evaluate the new trade: new-trade risk " + newRisk + "; " + base + lim
+                        + (loss.compareTo(limit) >= 0 ? " (limit already reached)" : ""));
+                return;
+            }
+            boolean ok = loss.compareTo(limit) < 0 && loss.add(newRisk.amount()).compareTo(limit) <= 0;
+            add("daily-loss", ok, base + " + new risk " + newRisk + " = " + fmt(loss.add(newRisk.amount())) + lim);
         }
 
         // 20-21

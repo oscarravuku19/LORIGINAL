@@ -69,6 +69,8 @@ public final class StrategyFixtures {
         public String rsiPrev = "48";
         public String rsiLast = "55";
         public boolean rsiLastNull = false;
+        /** Bars back at which the EMA series is null (data-quality tests). */
+        public final List<Integer> emaNullBacks = new ArrayList<>();
 
         public static H1 buy() {
             H1 f = new H1();
@@ -98,6 +100,12 @@ public final class StrategyFixtures {
             return this;
         }
 
+        /** Overwrite the bar {@code back} bars before the latest completed bar. */
+        public H1 at(int back, String o, String h, String l, String c) {
+            ohlc.set(H1_BARS - 1 - back, new String[]{o, h, l, c});
+            return this;
+        }
+
         public MarketSnapshot snapshot() {
             return snapshot(valid(H1_BARS, H1_LAST_OPEN, 3600));
         }
@@ -108,7 +116,8 @@ public final class StrategyFixtures {
             for (int i = 0; i < H1_BARS; i++) {
                 String[] x = ohlc.get(i);
                 bars.add(bar(H1_LAST_OPEN.minusSeconds(3600L * (H1_BARS - 1 - i)), 3600, x[0], x[1], x[2], x[3]));
-                e.add(d(ema));
+                int back = H1_BARS - 1 - i;
+                e.add(emaNullBacks.contains(back) ? null : d(ema));
                 a.add(d(atr));
                 r.add(i == H1_BARS - 1 ? (rsiLastNull ? null : d(rsiLast)) : i == H1_BARS - 2 ? d(rsiPrev) : d("50"));
             }

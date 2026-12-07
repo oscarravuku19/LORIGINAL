@@ -3,6 +3,7 @@ package com.loriginal.lft.backtest;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Fully resolved, validated parameters and costs of one run (recorded in the report).
@@ -23,9 +24,29 @@ public record BacktestParams(
         BigDecimal slippagePoints,
         BigDecimal commissionPerLotPerSide,
         Integer maxHoldingBars,
-        long staleGraceSeconds
+        long staleGraceSeconds,
+        Map<String, SwapRate> swapPerLotPerNight
 ) {
+    /**
+     * Assumed swap per lot per rollover night in the ACCOUNT currency (negative = charged). Applied at every
+     * 21:00 UTC weekday rollover crossed while the position is open; the Wednesday rollover counts 3 nights.
+     */
+    public record SwapRate(BigDecimal longPerLot, BigDecimal shortPerLot) {
+        public SwapRate {
+            if (longPerLot == null || shortPerLot == null) throw new IllegalArgumentException("swap rates must not be null");
+        }
+    }
+
+    /** Parameters without a swap model (swap reported as NOT MODELLED). */
+    public BacktestParams(String strategyId, List<String> symbols, Instant fromUtc, Instant toUtc, BigDecimal initialBalance,
+                          String accountCurrency, SpreadMode spreadMode, Integer fixedSpreadPoints, BigDecimal slippagePoints,
+                          BigDecimal commissionPerLotPerSide, Integer maxHoldingBars, long staleGraceSeconds) {
+        this(strategyId, symbols, fromUtc, toUtc, initialBalance, accountCurrency, spreadMode, fixedSpreadPoints, slippagePoints,
+                commissionPerLotPerSide, maxHoldingBars, staleGraceSeconds, Map.of());
+    }
+
     public BacktestParams {
+        swapPerLotPerNight = swapPerLotPerNight == null ? Map.of() : Map.copyOf(swapPerLotPerNight);
         if (strategyId == null || strategyId.isBlank()) throw new IllegalArgumentException("strategyId is required");
         if (symbols == null || symbols.isEmpty()) throw new IllegalArgumentException("at least one symbol is required");
         symbols = List.copyOf(symbols);
