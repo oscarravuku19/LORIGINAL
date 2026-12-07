@@ -157,7 +157,7 @@ class Mt5ConnectionManager:
             "trade_mode_label": trade_modes.get(raw_trade_mode),
             "terminal_name": getattr(terminal_info, "name", None),
             "terminal_company": getattr(terminal_info, "company", None),
-            "terminal_tradeapi_disabled": getattr(terminal_info, " tradeapi_disabled", None),
+            "terminal_tradeapi_disabled": getattr(terminal_info, "tradeapi_disabled", None),
             "terminal_trade_allowed": getattr(account_info, "trade_allowed", None),
             "terminal_trade_expert": getattr(account_info, "trade_expert", None),
         }
