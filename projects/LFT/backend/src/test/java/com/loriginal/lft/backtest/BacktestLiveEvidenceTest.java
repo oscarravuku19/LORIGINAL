@@ -91,7 +91,7 @@ class BacktestLiveEvidenceTest {
         md.append("# Real-data BACKTEST evidence (historical simulation, NOT live/demo performance, NOT proof of profitability)\n\n");
         md.append("window requested: ").append(from).append(" .. ").append(to).append("; strategy trend-pullback-v1 defaults; risk engine DefaultRiskEngine(RiskParameters.defaults()); ")
                 .append("spreadMode BAR (historical MT5 bar spread), slippage ").append(slippagePoints).append(" points, commission ")
-                .append(commissionPerLotPerSide).append(" per lot per side, swap NOT MODELLED, initial balance 10000 USD, one account per row\\n\\n");
+                .append(commissionPerLotPerSide).append(" per lot per side, swap NOT MODELLED, initial balance 10000 USD, one account per row\n\n");
         md.append("| symbol | trades | win % | PF | net % | net USD | maxDD % (closed) | maxDD % (MtM) | H1 coverage | H4 coverage | candidates | risk rejected | sample |\n");
         md.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         int reports = 0;
