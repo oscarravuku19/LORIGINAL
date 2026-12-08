@@ -40,7 +40,7 @@ def _bar_open(timestamp_ms: int, timeframe: str) -> int:
 
 
 def aggregate_tick_spreads(
-    ticks: list[dict[str, int]], symbol: str, timeframe: str, point_size: str, digits: int | None,
+    ticks: list[Any], symbol: str, timeframe: str, point_size: str, digits: int | None,
 ) -> list[dict[str, Any]]:
     """Aggregate valid chronological ticks into one spread-statistics row per bar."""
     grouped: dict[int, list[int]] = defaultdict(list)
