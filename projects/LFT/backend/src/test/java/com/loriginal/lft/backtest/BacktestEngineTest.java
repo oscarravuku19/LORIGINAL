@@ -331,10 +331,26 @@ class BacktestEngineTest {
         HistoricalBarSource source = (s, tf, f, t) -> BacktestFixtures.series(s, tf, bars, null);
         BacktestEngine engine = new BacktestEngine(source, NO_INDICATORS, new StubRisk());
         assertThatThrownBy(() -> engine.run("x", Instant.now(), p(2), ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE"))
-                .isInstanceOf(BacktestDataException.class).hasMessageContaining("no spread");
+                .isInstanceOf(BacktestDataException.class).hasMessageContaining("has no spread");
         BacktestParams fallback = params(BASE, BASE.plusSeconds(7200), SpreadMode.BAR, 15, "1", "0", null);
         BacktestReport r = engine.run("x", Instant.now(), fallback, ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE");
         assertThat(r.counts().signalBarsEvaluated()).isEqualTo(2);
+        assertThat(r.warnings()).anyMatch(w -> w.contains("fixed fallback of 15 points is used"));
+    }
+
+    @Test
+    void barModeTreatsZeroSpreadAsUnavailableUnlessPositiveFallbackGiven() {
+        List<Bar> bars = h1Bars("1.1000 1.1005 1.0995 1.1000", "1.1000 1.1005 1.0995 1.1000");
+        HistoricalBarSource source = (s, tf, f, t) -> BacktestFixtures.series(s, tf, bars, 0);
+        BacktestEngine engine = new BacktestEngine(source, NO_INDICATORS, new StubRisk());
+        assertThatThrownBy(() -> engine.run("x", Instant.now(), p(2), ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE"))
+                .isInstanceOf(BacktestDataException.class).hasMessageContaining("has zero spread")
+                .hasMessageContaining("not treated as free execution");
+
+        BacktestParams fallback = params(BASE, BASE.plusSeconds(7200), SpreadMode.BAR, 15, "1", "0", null);
+        BacktestReport report = engine.run("x", Instant.now(), fallback, ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE");
+        assertThat(report.counts().signalBarsEvaluated()).isEqualTo(2);
+        assertThat(report.warnings()).anyMatch(w -> w.contains("fixed fallback of 15 points is used"));
     }
 
     @Test
