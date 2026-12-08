@@ -173,12 +173,15 @@ public class AnalysisService {
                         + "lft.market-data-service.url. Start the Python service and retry."));
 
         log.info("Analysis received from Python for {} {}: {} indicators, {} classifications, "
-                + "{} swings, {} SR levels",
+                + "{} swings, {} SR levels, {} structure events, {} FVG zones, {} liquidity zones",
                 instrument.getSymbol(), request.timeframe(),
                 pythonResult.indicators().size(),
                 pythonResult.classifications().size(),
                 pythonResult.swingPoints().size(),
-                pythonResult.srLevels().size());
+                pythonResult.srLevels().size(),
+                pythonResult.structureEvents() != null ? pythonResult.structureEvents().size() : 0,
+                pythonResult.fvgZones() != null ? pythonResult.fvgZones().size() : 0,
+                pythonResult.liquidityZones() != null ? pythonResult.liquidityZones().size() : 0);
 
         if (pythonResult.insufficientDataWarnings() != null
                 && !pythonResult.insufficientDataWarnings().isEmpty()) {
@@ -196,9 +199,10 @@ public class AnalysisService {
         int fvgZones = persistFairValueGaps(instrument, request.timeframe().toUpperCase(), pythonResult);
         int liquidityZones = persistLiquidityZones(instrument, request.timeframe().toUpperCase(), pythonResult);
 
-        log.info("Analysis persisted for {} {}: {} indicators, {} classifications, {} swings, {} SR levels, {} structure events",
+        log.info("Analysis persisted for {} {}: {} indicators, {} classifications, {} swings, "
+                + "{} SR levels, {} structure events, {} FVG zones, {} liquidity zones",
                 instrument.getSymbol(), request.timeframe(),
-                indicators, classifications, swings, srLevels, structureEvents);
+                indicators, classifications, swings, srLevels, structureEvents, fvgZones, liquidityZones);
 
         return new AnalysisResponse(
                 instrument.getSymbol(),
