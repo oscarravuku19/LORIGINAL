@@ -104,7 +104,7 @@ export function useFairValueGaps(symbol: string, timeframe: string, from?: strin
   return useQuery<FairValueGapResponse[]>({
     queryKey: qk.fvg(symbol, timeframe, from),
     queryFn: () => m.getFairValueGaps(symbol, timeframe, from),
-    enabled: !!symbol,
+    enabled: !!symbol && !!from,
     refetchInterval: refreshIntervals.analysisSeries,
   });
 }
