@@ -162,6 +162,20 @@ export interface SwingPointResponse {
   confirmed: boolean;
 }
 
+export interface StructureEventResponse {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  eventType: 'BOS' | 'CHOCH' | string;
+  direction: 'BULLISH' | 'BEARISH' | string;
+  levelPrice: number;
+  pivotTime: IsoInstant;
+  confirmationTime: IsoInstant;
+  breakTime: IsoInstant;
+  closePrice: number;
+  description: string;
+}
+
 export interface SupportResistanceLevelResponse {
   id: string;
   symbol: string;

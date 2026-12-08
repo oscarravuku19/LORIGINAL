@@ -60,7 +60,7 @@ import { overlayVisibility, useOverlayVisibility } from './overlays';
 import { TickStream } from './ticks';
 import { readBrokerWall, type BrokerWallSeconds } from './brokerTime';
 import type { Bar } from './candleEngine';
-import type { ZoneDrawing } from './drawings';
+import type { MarkerDrawing, ZoneDrawing } from './drawings';
 
 const w = (iso: string) => readBrokerWall(iso) as BrokerWallSeconds;
 // SIMULATED bars for tests.
@@ -142,6 +142,12 @@ describe('TerminalChart', () => {
     rerender(<Harness seriesKey="stored|GBPUSD|H1" timeframe="H1" history={[bar('2026-12-07T10:00:00Z', 1.27)]} />);
     expect(candles().setData).toHaveBeenCalledTimes(2);
     expect(candles().setData).toHaveBeenLastCalledWith([expect.objectContaining({ close: 1.27 })]);
+  });
+
+  it('renders BOS / CHOCH labels on the chart marker plugin', () => {
+    const eventMarker: MarkerDrawing = { id: 'structure-e1', kind: 'marker', overlay: 'bos', origin: 'LFT_ANALYSIS', title: 'BOS BULLISH 1.08730', time: w('2026-12-07T10:00:00Z'), price: 1.0881, position: 'below', details: [] };
+    render(<Harness markers={[eventMarker]} />);
+    expect(h.markers).toHaveBeenLastCalledWith([expect.objectContaining({ text: 'BOS', time: eventMarker.time, position: 'belowBar' })]);
   });
 
   it('toggling overlays changes the chart only, not the analysis data', async () => {

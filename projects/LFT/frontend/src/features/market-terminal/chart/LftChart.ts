@@ -262,7 +262,8 @@ export class LftChart {
         position: d.position === 'above' ? 'aboveBar' : 'belowBar',
         shape: d.position === 'above' ? 'arrowDown' : 'arrowUp',
         color: d.id === selected ? '#f1f3f5' : d.position === 'above' ? C.down : C.up,
-        size: d.id === selected ? 1.4 : 0.8,
+        size: d.id === selected ? 1.4 : d.overlay === 'bos' || d.overlay === 'choch' ? 1.1 : 0.8,
+        ...(d.overlay === 'bos' ? { text: 'BOS' } : d.overlay === 'choch' ? { text: 'CHoCH' } : {}),
       }));
     this.markers.setMarkers(m);
   }

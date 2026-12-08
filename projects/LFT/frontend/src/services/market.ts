@@ -13,6 +13,7 @@ import type {
   PythonCandle,
   PythonTick,
   SupportResistanceLevelResponse,
+  StructureEventResponse,
   SwingPointResponse,
   SystemHealth,
 } from '../types/api';
@@ -87,6 +88,16 @@ export async function getSwings(symbol: string, timeframe: string, from?: string
   return (
     unwrap(
       await api.get<ApiEnvelope<SwingPointResponse[]>>(`/api/v1/analysis/${enc(symbol)}/swings`, {
+        params: { timeframe, ...(from ? { from } : {}) },
+      }),
+    ) ?? []
+  );
+}
+
+export async function getStructureEvents(symbol: string, timeframe: string, from?: string): Promise<StructureEventResponse[]> {
+  return (
+    unwrap(
+      await api.get<ApiEnvelope<StructureEventResponse[]>>(`/api/v1/analysis/${enc(symbol)}/structure-events`, {
         params: { timeframe, ...(from ? { from } : {}) },
       }),
     ) ?? []

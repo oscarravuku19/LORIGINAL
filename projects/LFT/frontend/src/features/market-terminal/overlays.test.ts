@@ -1,7 +1,7 @@
 ﻿import { beforeEach, describe, expect, it } from 'vitest';
 import { OVERLAYS, STORAGE_KEY, overlayVisibility } from './overlays';
-import { srToDrawings, swingsToDrawings, visibleDrawings, pickDrawing } from './drawings';
-import type { SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import { srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, pickDrawing } from './drawings';
+import type { StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -26,13 +26,21 @@ describe('overlay visibility preferences', () => {
     expect(overlayVisibility.get()).toMatchObject({ ema20: true, rsi: true, swings: true });
   });
 
+  it('enables BOS and CHOCH while keeping them presentation-only preferences', () => {
+    expect(overlayVisibility.get()).toMatchObject({ bos: true, choch: true });
+    overlayVisibility.set('bos', false);
+    overlayVisibility.reset();
+    expect(overlayVisibility.get().bos).toBe(false);
+    expect(overlayVisibility.get().choch).toBe(true);
+  });
+
   it('cannot enable planned overlays, even via storage', () => {
     overlayVisibility.set('fvg', true);
     overlayVisibility.setAll(true);
     expect(overlayVisibility.get().fvg).toBe(false);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ bos: true, entry: true }));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ fvg: true, entry: true }));
     overlayVisibility.reset();
-    expect(overlayVisibility.get()).toMatchObject({ bos: false, entry: false });
+    expect(overlayVisibility.get()).toMatchObject({ fvg: false, entry: false });
   });
 
   it('falls back to defaults on corrupt storage', () => {
@@ -47,6 +55,10 @@ const levels: SupportResistanceLevelResponse[] = [
   { id: 'b', symbol: 'EURUSD', timeframe: 'H1', levelType: 'RESISTANCE', priceZoneLow: 1.09, priceZoneHigh: 1.092, touchCount: 2, firstSeenAt: '2026-11-25T10:00:00Z', lastSeenAt: '2026-12-02T14:00:00Z', active: true },
 ];
 const swings: SwingPointResponse[] = [{ id: 's', symbol: 'EURUSD', timeframe: 'H1', candleTime: '2026-12-02T14:00:00Z', swingType: 'HIGH', price: 1.0873, lookback: 5, confirmed: true }];
+const structureEvents: StructureEventResponse[] = [
+  { id: 'e1', symbol: 'EURUSD', timeframe: 'H1', eventType: 'BOS', direction: 'BULLISH', levelPrice: 1.0873, pivotTime: '2026-12-02T08:00:00Z', confirmationTime: '2026-12-02T13:00:00Z', breakTime: '2026-12-02T14:00:00Z', closePrice: 1.0881, description: 'Bullish close broke confirmed swing high' },
+  { id: 'e2', symbol: 'EURUSD', timeframe: 'H1', eventType: 'CHOCH', direction: 'BEARISH', levelPrice: 1.09, pivotTime: '2026-12-02T15:00:00Z', confirmationTime: '2026-12-02T20:00:00Z', breakTime: '2026-12-03T02:00:00Z', closePrice: 1.089, description: 'Bearish close broke confirmed swing low' },
+];
 
 describe('LFT drawings', () => {
   it('explains a support zone with every required field', () => {
@@ -62,6 +74,18 @@ describe('LFT drawings', () => {
     });
     expect(d['Source analysis']).toContain('/api/v1/analysis/EURUSD/support-resistance');
     expect(z!.origin).toBe('LFT_ANALYSIS');
+  });
+
+  it('converts BOS and CHOCH into broker-time chart markers with inspectable details', () => {
+    const drawings = structureEventsToDrawings(structureEvents, 'EURUSD', 'H1', 5);
+    expect(drawings).toHaveLength(2);
+    expect(drawings.map((d) => d.overlay)).toEqual(['bos', 'choch']);
+    expect(drawings[0]).toMatchObject({ time: expect.any(Number), price: 1.0881, position: 'below' });
+    expect(drawings[1]).toMatchObject({ price: 1.089, position: 'above' });
+    const details = Object.fromEntries(drawings[0]!.details.map((x) => [x.label, x.value]));
+    expect(details).toMatchObject({ Event: 'BOS', Direction: 'BULLISH', 'Broken swing level': '1.08730', 'Break candle close': '1.08810', 'Detection timeframe': 'H1' });
+    overlayVisibility.set('bos', false);
+    expect(visibleDrawings(drawings, overlayVisibility.get()).map((d) => d.overlay)).toEqual(['choch']);
   });
 
   it('hiding an overlay filters presentation without changing analysis data', () => {

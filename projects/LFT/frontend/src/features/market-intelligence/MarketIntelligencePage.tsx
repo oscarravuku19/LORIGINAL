@@ -15,7 +15,7 @@ import { TerminalChart, type EngineStatus } from '../market-terminal/TerminalCha
 import { LiveQuoteBar } from '../market-terminal/LiveQuoteBar';
 import { OverlayPanel } from '../market-terminal/OverlayPanel';
 import { DrawingInspector } from '../market-terminal/DrawingInspector';
-import { signalsToDrawings, srToDrawings, swingsToDrawings, visibleDrawings, type Drawing } from '../market-terminal/drawings';
+import { signalsToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, type Drawing } from '../market-terminal/drawings';
 import { DataHealthStrip } from '../market-terminal/DataHealthStrip';
 import { useLatestScan, useStrategies } from '../../hooks/ops';
 import { useOverlayVisibility } from '../market-terminal/overlays';
@@ -45,12 +45,13 @@ export default function MarketIntelligencePage() {
   const analysis = useTerminalAnalysis(symbol, tf, fromIso);
   const zones = useMemo(() => srToDrawings(analysis.sr, symbol, tf, digits), [analysis.sr, symbol, tf, digits]);
   const markers = useMemo(() => swingsToDrawings(analysis.swings, symbol, tf, digits), [analysis.swings, symbol, tf, digits]);
+  const structureMarkers = useMemo(() => structureEventsToDrawings(analysis.structureEvents, symbol, tf, digits), [analysis.structureEvents, symbol, tf, digits]);
   // Strategy signals from the latest scan (in-memory on the backend; 404 = no scan yet, which simply draws nothing).
   const strategies = useStrategies();
   const strategyId = strategies.data?.find((s) => s.signalTimeframe === tf)?.id ?? strategies.data?.[0]?.id ?? null;
   const latestScan = useLatestScan(strategyId);
   const signals = useMemo(() => signalsToDrawings(latestScan.data, symbol, tf, digits), [latestScan.data, symbol, tf, digits]);
-  const allMarkers = useMemo(() => [...markers, ...signals], [markers, signals]);
+  const allMarkers = useMemo(() => [...markers, ...structureMarkers, ...signals], [markers, structureMarkers, signals]);
   const visible = useMemo(() => [...visibleDrawings(zones, visibility), ...visibleDrawings(allMarkers, visibility)], [zones, allMarkers, visibility]);
 
   const stream = useTickStream(symbol);
@@ -74,6 +75,8 @@ export default function MarketIntelligencePage() {
     ema50: analysis.lines.ema50.length,
     ema200: analysis.lines.ema200.length,
     swings: markers.length,
+    bos: structureMarkers.filter((d) => d.overlay === 'bos').length,
+    choch: structureMarkers.filter((d) => d.overlay === 'choch').length,
     support: zones.filter((z) => z.overlay === 'support').length,
     resistance: zones.filter((z) => z.overlay === 'resistance').length,
     rsi: analysis.panels.rsi.length,

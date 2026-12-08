@@ -1,7 +1,7 @@
 import { formatPrice } from '../../utils/format';
 import { formatServerTime, readBrokerWall, type BrokerWallSeconds } from './brokerTime';
 import type { OverlayId, OverlayOrigin, Visibility } from './overlays';
-import type { SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import type { StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
 import type { ScanReport } from '../../types/strategy';
 
 export interface DrawingDetail {
@@ -64,6 +64,42 @@ export function srToDrawings(levels: SupportResistanceLevelResponse[], symbol: s
       ],
     };
   });
+}
+
+export function structureEventsToDrawings(events: StructureEventResponse[], symbol: string, timeframe: string, digits: number): MarkerDrawing[] {
+  const out: MarkerDrawing[] = [];
+  for (const event of events) {
+    if (event.eventType !== 'BOS' && event.eventType !== 'CHOCH') continue;
+    if (event.direction !== 'BULLISH' && event.direction !== 'BEARISH') continue;
+    const time = readBrokerWall(event.breakTime);
+    if (time === null || !Number.isFinite(event.closePrice) || !Number.isFinite(event.levelPrice)) continue;
+    const bullish = event.direction === 'BULLISH';
+    const type = event.eventType;
+    out.push({
+      id: `structure-${event.id}`,
+      kind: 'marker',
+      overlay: type === 'BOS' ? 'bos' : 'choch',
+      origin: 'LFT_ANALYSIS',
+      title: `${type} ${event.direction} ${formatPrice(event.levelPrice, digits)}`,
+      time,
+      price: event.closePrice,
+      position: bullish ? 'below' : 'above',
+      details: [
+        { label: 'Event', value: type },
+        { label: 'Direction', value: event.direction },
+        { label: 'Broken swing level', value: formatPrice(event.levelPrice, digits) },
+        { label: 'Break candle close', value: formatPrice(event.closePrice, digits) },
+        { label: 'Pivot time', value: formatServerTime(readBrokerWall(event.pivotTime), false) },
+        { label: 'Swing confirmed', value: formatServerTime(readBrokerWall(event.confirmationTime), false) },
+        { label: 'Break time', value: formatServerTime(time, false) },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Description', value: event.description },
+        { label: 'Source analysis', value: `Confirmed market structure · GET /api/v1/analysis/${symbol}/structure-events` },
+        { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    });
+  }
+  return out;
 }
 
 export function swingsToDrawings(swings: SwingPointResponse[], symbol: string, timeframe: string, digits: number): MarkerDrawing[] {
