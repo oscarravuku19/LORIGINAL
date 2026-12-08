@@ -167,13 +167,18 @@ describe('TerminalChart', () => {
     expect(props).toEqual(frozen); // analysis inputs untouched
   });
 
-  it('shows planned overlays as unavailable and never enables them', async () => {
+  it('enables FVG visibility while keeping unrelated planned overlays disabled', async () => {
     render(<Harness />);
     const fvg = screen.getByRole('switch', { name: 'Fair Value Gaps' });
-    expect(fvg).toBeDisabled();
+    expect(fvg).toBeEnabled();
+    expect(fvg).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(fvg);
     expect(fvg).toHaveAttribute('aria-checked', 'false');
     await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
-    expect(fvg).toHaveAttribute('aria-checked', 'false');
+    expect(fvg).toHaveAttribute('aria-checked', 'true');
+    const liquidity = screen.getByRole('switch', { name: 'Liquidity zones' });
+    expect(liquidity).toBeDisabled();
+    expect(liquidity).toHaveAttribute('aria-checked', 'false');
     expect(screen.getAllByText('EXECUTED TRADE').length).toBeGreaterThan(0);
   });
 
