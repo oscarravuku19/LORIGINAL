@@ -13,7 +13,8 @@ import type {
   PythonCandle,
   PythonTick,
   SupportResistanceLevelResponse,
-  StructureEventResponse,\n  FairValueGapResponse,
+  StructureEventResponse,
+  FairValueGapResponse,
   SwingPointResponse,
   SystemHealth,
 } from '../types/api';
