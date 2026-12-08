@@ -1,6 +1,7 @@
 package com.loriginal.lft.backtest;
 
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonHistoricalSpreadDto;
 import com.loriginal.lft.market.service.MarketDataClient;
 import com.loriginal.lft.market.service.MarketDataException;
 import com.loriginal.lft.market.time.BrokerTimeConverter;
@@ -144,6 +145,43 @@ class MarketDataHistoricalBarSourceTest {
                 .thenThrow(new MarketDataException("Python service unavailable", new RuntimeException("connection refused")));
         assertThatThrownBy(() -> source.load("EURUSD", "H1", Instant.parse("2025-01-06T00:00:00Z"), Instant.parse("2025-01-07T00:00:00Z")))
                 .isInstanceOf(BacktestDataException.class).hasMessageContaining("market-data service error");
+    }
+
+
+    @Test
+    void attachesFirstTickTimestampAndSpreadWithoutTreatingItAsBarOpen() {
+        Instant from = Instant.parse("2025-01-06T00:00:00Z");
+        Instant to = from.plusSeconds(3600);
+        long serverFrom = converter.toServerWallSeconds(from);
+        long firstTickMillis = (serverFrom + 17) * 1000L + 237L;
+        when(client.getCandlesByServerTime(eq("EURUSD"), eq("H1"), anyLong(), anyLong(), anyInt()))
+                .thenReturn(List.of(candle(serverFrom, 8, false)));
+        when(client.getHistoricalSpreads("EURUSD", "H1", serverFrom, converter.toServerWallSeconds(to)))
+                .thenReturn(List.of(new PythonHistoricalSpreadDto("EURUSD", "H1", serverFrom, firstTickMillis,
+                        9, "0.00001", 5, 20L, "MT5.copy_ticks_range")));
+
+        HistoricalSeries series = source.load("EURUSD", "H1", from, to);
+
+        assertThat(series.firstTickTimeUtc()).hasSize(1);
+        assertThat(series.firstTickTimeUtc().getFirst()).isEqualTo(from.plusSeconds(17).plusMillis(237));
+        assertThat(series.firstTickTimeUtc().getFirst()).isAfter(series.bars().getFirst().openTimeUtc());
+        assertThat(series.firstTickSpreadPoints()).containsExactly(9);
+    }
+
+    @Test
+    void leavesFirstTickObservationMissingWhenNoStoredTickAggregateExists() {
+        Instant from = Instant.parse("2025-01-06T00:00:00Z");
+        Instant to = from.plusSeconds(3600);
+        long serverFrom = converter.toServerWallSeconds(from);
+        when(client.getCandlesByServerTime(eq("EURUSD"), eq("H1"), anyLong(), anyLong(), anyInt()))
+                .thenReturn(List.of(candle(serverFrom, 8, false)));
+        when(client.getHistoricalSpreads("EURUSD", "H1", serverFrom, converter.toServerWallSeconds(to)))
+                .thenReturn(List.of());
+
+        HistoricalSeries series = source.load("EURUSD", "H1", from, to);
+
+        assertThat(series.firstTickTimeUtc()).containsExactly((Instant) null);
+        assertThat(series.firstTickSpreadPoints()).containsExactly((Integer) null);
     }
 
     @Test
