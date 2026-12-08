@@ -59,10 +59,8 @@ import java.util.TreeMap;
  *       At each T the strategy sees only bars with {@code closeTime <= T} (trend timeframe too), at most
  *       {@code barsToFetch} of them, quality VALID / INSUFFICIENT / STALE, exactly like the live scanner. A guard
  *       throws if a bar opening or closing after T is ever visible.</li>
- *   <li>A CANDIDATE becomes a {@link TradeIntent}; the {@link RiskEngine} receives a simulated {@link RiskContext}
- *       (account, open positions, UTC-day P/L, peak equity) and a quote of bid = open of the next bar and
- *       ask = bid + spread. APPROVED trades enter at the open of the next bar (BUY at ask + slippage, SELL at
- *       bid - slippage) with the approved volume.</li>
+ *   <li>A CANDIDATE queues an intent only. Preparation and risk checks run at the next bar's first recorded
+ *       tick (BAR spread mode), or at the next bar open (FIXED mode), using only information available then.</li>
  *   <li>Exits are checked on every later signal-timeframe bar (see assumptions in the report).</li>
  * </ol>
  *
@@ -81,7 +79,7 @@ public class BacktestEngine {
             "Resolution: every bar of the signal timeframe is the finest data used. Intrabar order is unknown: if stop-loss and take-profit are both reachable inside one bar the stop-loss is taken (conservative).",
             "Bar prices are MT5 bid prices. BUY positions are opened at ask (= bar open + spread) and closed at bid; SELL positions are opened at bid and closed at ask (= bar price + spread).",
             "Entry is at the first recorded tick of the next contiguous bar in BAR mode (or its open in FIXED mode); preparation and risk checks run at that timestamp. Missing first-tick observations fail closed.",
-            "Spread comes from the spread field of the bar being filled (spreadMode BAR) or a fixed number of points (FIXED). The MT5 bar spread is a single value per bar, not the tick-by-tick spread.",
+            "Entry spread in BAR mode is the stored first-tick spread; exit spread uses the MT5 per-bar spread. FIXED mode uses the configured fixed points for both. The per-bar spread is not tick-by-tick exit data.",
             "Slippage (points) is adverse on entry, on stop-loss fills and on time-based market exits; take-profit fills are exact. A stop gapped through is filled at the bar open (no extra slippage).",
             "Exit time: gap exits carry the bar open time, intrabar and time-based exits carry the bar close time (the true intrabar time is unknown). Month statistics use the exit time, session statistics the entry time.",
             "Commission = commissionPerLotPerSide x volume x 2, charged when the trade closes.",
@@ -90,7 +88,7 @@ public class BacktestEngine {
             "Broker stop level: the risk engine rejects SL/TP closer than stops_level points to the simulated quote; freeze level is not modelled.",
             "Profit = price difference / trade_tick_size x trade_tick_value (profit or loss variant) x volume, using the spec snapshot in this report. Tick values of cross-currency instruments are constants taken from that snapshot; the real value drifts with the exchange rate, so money amounts of instruments whose profit currency is not the account currency are approximate (risk-based sizing and R multiples use the same constants and stay self-consistent).",
             "No margin / margin-call model, no partial fills, no requotes, no freeze-level behaviour, no trading-hours check beyond the risk engine's session rules.",
-            "One shared simulated account (marked DEMO so the risk engine's account checks apply) across all symbols; pending (approved but not yet filled) trades count as open positions for the risk checks.",
+            "One shared simulated account (marked DEMO so the risk engine's account checks apply) across all symbols. Pending intents are not treated as approved positions; risk is evaluated only when the scheduled quote becomes available.",
             "Positions still open after the last bar are closed at that bar's close (exitReason END_OF_DATA).",
             "Indicators are computed once per series (see class documentation): values differ slightly from the live 300/200-bar window because of EMA/RSI/ATR seeding.",
             "R multiple = net P/L / the risk amount planned by the risk engine for that trade.",
@@ -856,9 +854,12 @@ public class BacktestEngine {
                     quotes.put(x.symbol, x.spec);
                 }
                 for (Position pos : x.open) {
+                    BigDecimal mark = x == target ? (pos.buy ? bid : ask)
+                            : x.lastClose == null ? pos.entry : markPrice(x, pos);
+                    BigDecimal pnl = money(x.spec, pos.buy, pos.entry, mark, pos.volume)
+                            .subtract(commission(pos.volume)).setScale(2, RoundingMode.HALF_EVEN);
                     positions.add(new BrokerPosition(pos.ticket, pos.ticket, x.symbol, pos.buy ? "BUY" : "SELL", pos.volume, pos.entry,
-                            pos.sl, pos.tp, markPrice(x, pos), markPnl(x, pos), BigDecimal.ZERO, pos.entryTime.getEpochSecond(), null, 0,
-                            "BACKTEST"));
+                            pos.sl, pos.tp, mark, pnl, BigDecimal.ZERO, pos.entryTime.getEpochSecond(), null, 0, "BACKTEST"));
                 }
             }
             return new RiskContext(acct, quotes, positions, balance.subtract(dayStartBalance), dayStartBalance,
