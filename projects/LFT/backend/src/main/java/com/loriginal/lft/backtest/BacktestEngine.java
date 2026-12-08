@@ -758,12 +758,8 @@ public class BacktestEngine {
             } else {
                 entryTime = s.firstTickTimes.get(ni);
                 Integer firstSpread = s.firstTickSpreads.get(ni);
-                // Synthetic fixtures deliberately have no tick feed. Production sources must never
-                // substitute a candle's later spread for a missing first-tick quote.
-                if (entryTime == null && "TEST FIXTURE".equalsIgnoreCase(specSource)) {
-                    entryTime = next.openTimeUtc();
-                    firstSpread = s.spreads.get(ni);
-                }
+                // No candle-spread fallback is allowed here: only the first recorded tick
+                // is an executable quote for BAR-mode entry.
                 if (entryTime == null || firstSpread == null || firstSpread <= 0) {
                     rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(),
                             "SPREAD_DATA", List.of("no valid stored first-tick timestamp and positive spread for entry bar "
