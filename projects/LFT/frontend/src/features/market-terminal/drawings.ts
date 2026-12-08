@@ -1,7 +1,7 @@
 import { formatPrice } from '../../utils/format';
 import { formatServerTime, readBrokerWall, type BrokerWallSeconds } from './brokerTime';
 import type { OverlayId, OverlayOrigin, Visibility } from './overlays';
-import type { StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import type { FairValueGapResponse, StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
 import type { ScanReport } from '../../types/strategy';
 
 export interface DrawingDetail {
@@ -24,6 +24,8 @@ export interface ZoneDrawing extends Base {
   low: number;
   high: number;
   from: BrokerWallSeconds | null;
+  direction?: 'BULLISH' | 'BEARISH';
+  status?: 'ACTIVE' | 'PARTIALLY_FILLED' | 'FILLED';
 }
 
 export interface MarkerDrawing extends Base {
@@ -64,6 +66,43 @@ export function srToDrawings(levels: SupportResistanceLevelResponse[], symbol: s
       ],
     };
   });
+}
+
+export function fvgToDrawings(gaps: FairValueGapResponse[], symbol: string, timeframe: string, digits: number): ZoneDrawing[] {
+  const out: ZoneDrawing[] = [];
+  for (const gap of gaps) {
+    if (gap.direction !== 'BULLISH' && gap.direction !== 'BEARISH') continue;
+    if (!Number.isFinite(gap.lowerPrice) || !Number.isFinite(gap.upperPrice) || gap.upperPrice <= gap.lowerPrice) continue;
+    const from = readBrokerWall(gap.formationTime);
+    if (from === null) continue;
+    const range = `${formatPrice(gap.lowerPrice, digits)} – ${formatPrice(gap.upperPrice, digits)}`;
+    out.push({
+      id: `fvg-${gap.id}`,
+      kind: 'zone',
+      overlay: 'fvg',
+      origin: 'LFT_ANALYSIS',
+      title: `${gap.direction} FVG ${range}`,
+      low: gap.lowerPrice,
+      high: gap.upperPrice,
+      from,
+      direction: gap.direction,
+      status: gap.status,
+      details: [
+        { label: 'Pattern', value: 'Three-candle Fair Value Gap' },
+        { label: 'Direction', value: gap.direction },
+        { label: 'Price range', value: range },
+        { label: 'Gap size', value: formatPrice(gap.gapSize, digits) },
+        { label: 'First candle', value: formatServerTime(readBrokerWall(gap.firstCandleTime), false) },
+        { label: 'Formation candle', value: formatServerTime(from, false) },
+        { label: 'Mitigated', value: gap.mitigationTime ? formatServerTime(readBrokerWall(gap.mitigationTime), false) : 'Not yet mitigated' },
+        { label: 'Status', value: gap.status.replaceAll('_', ' ') },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Source analysis', value: `Persisted FVG analysis · GET /api/v1/analysis/${symbol}/fvg-zones` },
+        { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    });
+  }
+  return out;
 }
 
 export function structureEventsToDrawings(events: StructureEventResponse[], symbol: string, timeframe: string, digits: number): MarkerDrawing[] {
