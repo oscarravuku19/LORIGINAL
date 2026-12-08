@@ -18,9 +18,11 @@ START = 1790208000
 
 def test_aggregate_tick_spreads_keeps_opening_quote_and_distribution():
     ticks = [
-        {"time_msc": START * 1000 + 10, "spread_points": 8},
-        {"time_msc": START * 1000 + 20, "spread_points": 8},
+        # Deliberately out of order: first/last must follow tick timestamps,
+        # not the order supplied by the caller.
         {"time_msc": START * 1000 + 30, "spread_points": 40},
+        {"time_msc": START * 1000 + 20, "spread_points": 8},
+        {"time_msc": START * 1000 + 10, "spread_points": 8},
         {"time_msc": (START + 3600) * 1000 + 10, "spread_points": 12},
         {"time_msc": (START + 3600) * 1000 + 20, "spread_points": 20},
     ]
@@ -29,6 +31,7 @@ def test_aggregate_tick_spreads_keeps_opening_quote_and_distribution():
     assert len(rows) == 2
     assert rows[0]["bar_open_raw"] == START
     assert rows[0]["tick_count"] == 3
+    assert rows[0]["first_tick_time_msc"] == START * 1000 + 10
     assert rows[0]["first_tick_spread_points"] == 8
     assert rows[0]["last_tick_spread_points"] == 40
     assert rows[0]["spread_min_points"] == 8
@@ -67,6 +70,7 @@ def test_sqlite_store_upserts_and_reads_half_open_window(tmp_path):
     loaded = store.get_bars("EURUSDm", "H1", START, START + 3600)
 
     assert len(loaded) == 1
+    assert loaded[0]["first_tick_time_msc"] == START * 1000
     assert loaded[0]["first_tick_spread_points"] == 9
     assert loaded[0]["source"] == "MT5.copy_ticks_range"
     with pytest.raises(ValueError, match="greater"):
