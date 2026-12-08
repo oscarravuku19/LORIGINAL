@@ -338,6 +338,98 @@ class Mt5ConnectionManager:
             "last_tick_time_msc": max(times) if times else None,
         }
 
+    def get_historical_ticks_for_spread_import(
+        self, symbol: str, server_from: int, server_to: int,
+    ) -> dict[str, Any]:
+        """
+        Return normalized historical bid/ask quote ticks for bounded spread aggregation.
+        Read-only; uses only the already-initialized terminal connection.
+        """
+        from datetime import datetime, timezone
+        from decimal import Decimal
+
+        if not MT5_AVAILABLE or not self._initialized:
+            raise RuntimeError("Existing MT5 connection is not initialized.")
+        if not symbol or len(symbol) > 32:
+            raise ValueError("Invalid symbol.")
+        if server_from < 946684800 or server_to <= server_from:
+            raise ValueError("Use a valid half-open raw server-time window.")
+        if server_to - server_from > 7 * 86400:
+            raise ValueError("Historical tick import window is limited to 7 days.")
+
+        try:
+            if not mt5.symbol_select(symbol, True):
+                raise RuntimeError("MT5 could not select the requested symbol.")
+            info = mt5.symbol_info(symbol)
+            if info is None:
+                raise RuntimeError("MT5 symbol metadata is unavailable.")
+            point = Decimal(str(getattr(info, "point", 0)))
+            digits = getattr(info, "digits", None)
+            if not point.is_finite() or point <= 0:
+                raise RuntimeError("MT5 symbol point size is unavailable or invalid.")
+            ticks = mt5.copy_ticks_range(
+                symbol,
+                datetime.fromtimestamp(server_from, tz=timezone.utc),
+                datetime.fromtimestamp(server_to, tz=timezone.utc),
+                mt5.COPY_TICKS_ALL,
+            )
+        except ValueError:
+            raise
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"Historical tick import query failed: {type(exc).__name__}") from exc
+
+        if ticks is None:
+            raise RuntimeError(f"MT5 returned no ticks array (last_error={mt5.last_error()!r}).")
+        names = tuple(getattr(getattr(ticks, "dtype", None), "names", None) or ())
+        if not {"time", "bid", "ask"}.issubset(names):
+            raise RuntimeError("MT5 tick data is missing required fields: time, bid, ask.")
+
+        start_ms, end_ms = server_from * 1000, server_to * 1000
+        normalized: list[dict[str, int]] = []
+        missing_quotes = 0
+        crossed_quotes = 0
+        zero_spreads = 0
+        for tick in ticks:
+            raw_seconds = int(tick["time"])
+            raw_ms = int(tick["time_msc"]) if "time_msc" in names else raw_seconds * 1000
+            if raw_ms < start_ms or raw_ms >= end_ms:
+                continue
+            try:
+                bid = Decimal(str(float(tick["bid"])))
+                ask = Decimal(str(float(tick["ask"])))
+            except Exception:
+                missing_quotes += 1
+                continue
+            if not bid.is_finite() or not ask.is_finite() or bid <= 0 or ask <= 0:
+                missing_quotes += 1
+                continue
+            if ask < bid:
+                crossed_quotes += 1
+                continue
+            spread = int((ask - bid).divide(point).quantize(Decimal("1"), rounding="ROUND_HALF_UP"))
+            if spread == 0:
+                zero_spreads += 1
+            normalized.append({"time_msc": raw_ms, "spread_points": spread})
+
+        normalized.sort(key=lambda row: row["time_msc"])
+        return {
+            "symbol": symbol,
+            "server_from": server_from,
+            "server_to_exclusive": server_to,
+            "point_size": str(point),
+            "digits": int(digits) if isinstance(digits, int) else None,
+            "raw_record_count": len(ticks),
+            "in_window_tick_count": sum(1 for tick in ticks
+                if start_ms <= (int(tick["time_msc"]) if "time_msc" in names else int(tick["time"]) * 1000) < end_ms),
+            "valid_quote_count": len(normalized),
+            "missing_or_nonpositive_quote_count": missing_quotes,
+            "crossed_quote_count": crossed_quotes,
+            "zero_spread_count": zero_spreads,
+            "ticks": normalized,
+        }
+
     def get_status(self) -> Mt5ConnectionStatus:
         if not MT5_AVAILABLE:
             return Mt5ConnectionStatus(
