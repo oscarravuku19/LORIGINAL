@@ -587,3 +587,72 @@ class TestAnalyse:
         response = analyse(req)
         assert response.bars_analysed == 1
         assert len(response.insufficient_data_warnings) > 0
+
+
+
+# ── Equal-high / equal-low liquidity pool tests ───────────────────────────────
+
+class TestLiquidityZones:
+
+    def _swing(self, bar, swing_type, price, lookback=2):
+        return SwingPoint(
+            open_time=bar.open_time,
+            swing_type=swing_type,
+            price=Decimal(str(price)),
+            lookback=lookback,
+            confirmed=True,
+        )
+
+    def test_detects_equal_highs_as_liquidity_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        # Distinct confirmed swing highs, separated by more than lookback bars.
+        swings = [
+            self._swing(bars[3], SwingType.HIGH, 1.0020),
+            self._swing(bars[10], SwingType.HIGH, 1.0021),
+        ]
+        zones = _detect_liquidity_zones(bars, swings, lookback=2)
+        assert len(zones) == 1
+        assert zones[0].zone_type.value == "EQUAL_HIGHS"
+        assert zones[0].touch_count == 2
+        assert zones[0].zone_low < zones[0].level_price < zones[0].zone_high
+
+    def test_detects_equal_lows_as_liquidity_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        swings = [
+            self._swing(bars[3], SwingType.LOW, 0.9980),
+            self._swing(bars[10], SwingType.LOW, 0.9981),
+        ]
+        zones = _detect_liquidity_zones(bars, swings, lookback=2)
+        assert len(zones) == 1
+        assert zones[0].zone_type.value == "EQUAL_LOWS"
+        assert zones[0].touch_count == 2
+
+    def test_unconfirmed_or_distant_pivots_do_not_form_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        swings = [
+            self._swing(bars[3], SwingType.HIGH, 1.0020),
+            self._swing(bars[10], SwingType.HIGH, 1.0100),
+        ]
+        swings[1].confirmed = False
+        assert _detect_liquidity_zones(bars, swings, lookback=2) == []
+
+    def test_single_pivot_is_not_a_liquidity_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        swings = [self._swing(bars[3], SwingType.HIGH, 1.0020)]
+        assert _detect_liquidity_zones(bars, swings, lookback=2) == []

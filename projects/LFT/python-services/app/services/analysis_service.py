@@ -25,6 +25,7 @@ from app.models.analysis import (
     SwingPoint, SwingType,
     MarketStructureEvent, StructureDirection, StructureEventType,
     FairValueGap, FairValueGapStatus, FvgDirection,
+    LiquidityZone, LiquidityZoneType,
     TrendDirection, TrendStrength, VolatilityRegime,
 )
 
@@ -168,8 +169,9 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
             bars, swing_points, lookback
         )
 
-    # ── Support / Resistance ──────────────────────────────────────────────────
+    # ── Liquidity pools (equal highs / equal lows) ─────────────────────────────
     fvg_zones = _detect_fair_value_gaps(bars)
+    liquidity_zones = _detect_liquidity_zones(bars, swing_points, lookback)
     sr_levels: list[SupportResistanceLevel] = []
     if swing_points:
         sr_levels = _cluster_sr_levels(swing_points, closes[-1] if closes else 0.0)
@@ -221,6 +223,7 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
         swing_points=swing_points,
         structure_events=structure_events,
         fvg_zones=fvg_zones,
+        liquidity_zones=liquidity_zones,
         sr_levels=sr_levels,
         classifications=classifications,
         insufficient_data_warnings=warnings,
@@ -623,6 +626,95 @@ def _detect_fair_value_gaps(
         ))
 
     return zones
+
+
+
+# ── Liquidity pool detection ─────────────────────────────────────────────────
+
+def _detect_liquidity_zones(
+    bars: list[OhlcvBar],
+    swings: list[SwingPoint],
+    lookback: int,
+    tolerance_fraction: float = 0.10,
+) -> list[LiquidityZone]:
+    """
+    Detect equal-high / equal-low liquidity pools from confirmed swing points.
+
+    Price tolerance is 10% of the median candle range in the analysed window.
+    Only confirmed pivots are considered, and pivots must be separated by at
+    least one full lookback window so a flat multi-candle plateau is not counted
+    as several independent touches. This is descriptive analysis only; it does
+    not predict a sweep or create a trading signal.
+    """
+    if len(bars) < 2 * lookback + 1 or not swings:
+        return []
+
+    ranges = sorted(float(bar.high - bar.low) for bar in bars if bar.high > bar.low)
+    if not ranges:
+        return []
+    median_range = ranges[len(ranges) // 2]
+    tolerance_value = median_range * tolerance_fraction
+    if tolerance_value <= 0:
+        return []
+
+    zones: list[LiquidityZone] = []
+    for swing_type, zone_type in (
+        (SwingType.HIGH, LiquidityZoneType.EQUAL_HIGHS),
+        (SwingType.LOW, LiquidityZoneType.EQUAL_LOWS),
+    ):
+        pivots = sorted(
+            (s for s in swings if s.confirmed and s.swing_type == swing_type),
+            key=lambda s: s.open_time,
+        )
+        # Build price clusters around a stable first-pivot anchor.
+        clusters: list[list[SwingPoint]] = []
+        for pivot in pivots:
+            placed = False
+            for cluster in clusters:
+                anchor = float(cluster[0].price)
+                if abs(float(pivot.price) - anchor) > tolerance_value:
+                    continue
+                if all(
+                    abs((pivot.open_time - member.open_time).total_seconds())
+                    >= lookback * _timeframe_seconds_hint(bars)
+                    for member in cluster
+                ):
+                    cluster.append(pivot)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([pivot])
+
+        for cluster in clusters:
+            if len(cluster) < 2:
+                continue
+            prices = [float(p.price) for p in cluster]
+            level = sum(prices) / len(prices)
+            # Keep the band narrow enough to represent the matching pool while
+            # including every accepted pivot price.
+            half_band = max(tolerance_value / 2.0, (max(prices) - min(prices)) / 2.0)
+            zones.append(LiquidityZone(
+                zone_type=zone_type,
+                level_price=_dec(level),
+                zone_low=_dec(level - half_band),
+                zone_high=_dec(level + half_band),
+                tolerance=_dec(tolerance_value),
+                touch_count=len(cluster),
+                first_seen_at=min(p.open_time for p in cluster),
+                last_seen_at=max(p.open_time for p in cluster),
+            ))
+
+    return sorted(zones, key=lambda z: z.first_seen_at)
+
+
+def _timeframe_seconds_hint(bars: list[OhlcvBar]) -> float:
+    """Infer bar spacing from timestamps; safely falls back to one second."""
+    deltas = sorted(
+        (bars[i].open_time - bars[i - 1].open_time).total_seconds()
+        for i in range(1, len(bars))
+        if bars[i].open_time > bars[i - 1].open_time
+    )
+    return deltas[len(deltas) // 2] if deltas else 1.0
 
 
 def _cluster_sr_levels(

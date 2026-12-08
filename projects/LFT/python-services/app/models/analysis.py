@@ -112,6 +112,23 @@ class FairValueGap(BaseModel):
     status: FairValueGapStatus = FairValueGapStatus.ACTIVE
 
 
+class LiquidityZoneType(str, Enum):
+    EQUAL_HIGHS = "EQUAL_HIGHS"
+    EQUAL_LOWS = "EQUAL_LOWS"
+
+
+class LiquidityZone(BaseModel):
+    """Cluster of confirmed swing points at approximately the same price."""
+    zone_type: LiquidityZoneType
+    level_price: Decimal
+    zone_low: Decimal
+    zone_high: Decimal
+    tolerance: Decimal
+    touch_count: int
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
 class SrLevelType(str, Enum):
     SUPPORT    = "SUPPORT"
     RESISTANCE = "RESISTANCE"
@@ -164,6 +181,7 @@ class AnalysisResponse(BaseModel):
     swing_points:    List[SwingPoint]
     structure_events: List[MarketStructureEvent] = Field(default=[])
     fvg_zones: List[FairValueGap] = Field(default_factory=list)
+    liquidity_zones: List[LiquidityZone] = Field(default_factory=list)
     sr_levels:       List[SupportResistanceLevel]
     classifications: List[MarketClassification]
 
