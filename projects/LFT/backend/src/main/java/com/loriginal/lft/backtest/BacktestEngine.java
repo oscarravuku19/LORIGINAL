@@ -891,7 +891,8 @@ public class BacktestEngine {
             }
             Map<String, String> costModel = new TreeMap<>();
             costModel.put("spread", p.spreadMode() == SpreadMode.BAR
-                    ? "BAR (MT5 per-bar spread; " + countZeroSpread() + " bar(s) had 0/missing spread)" : "FIXED " + p.fixedSpreadPoints() + " points");
+                    ? "BAR (first-tick spread on entry; MT5 per-bar spread on exits; " + countZeroSpread()
+                    + " exit bar(s) had 0/missing spread)" : "FIXED " + p.fixedSpreadPoints() + " points");
             costModel.put("slippage", p.slippagePoints().toPlainString() + " point(s), adverse on entry, SL and market exits");
             costModel.put("commission", p.commissionPerLotPerSide().toPlainString() + " per lot per side (both sides)");
             costModel.put("swap", swapMissing ? "NOT MODELLED (no rates supplied)" : "ASSUMED per-lot nightly rates, Wednesday x3");
