@@ -657,7 +657,16 @@ def _detect_liquidity_zones(
     if tolerance_value <= 0:
         return []
 
+    confirmed_highs = sum(
+        1 for swing in swings
+        if swing.confirmed and swing.swing_type == SwingType.HIGH
+    )
+    confirmed_lows = sum(
+        1 for swing in swings
+        if swing.confirmed and swing.swing_type == SwingType.LOW
+    )
     zones: list[LiquidityZone] = []
+    largest_cluster_sizes: list[int] = []
     for swing_type, zone_type in (
         (SwingType.HIGH, LiquidityZoneType.EQUAL_HIGHS),
         (SwingType.LOW, LiquidityZoneType.EQUAL_LOWS),
@@ -685,6 +694,9 @@ def _detect_liquidity_zones(
             if not placed:
                 clusters.append([pivot])
 
+        largest_cluster_sizes.append(
+            max((len(cluster) for cluster in clusters), default=0)
+        )
         for cluster in clusters:
             if len(cluster) < 2:
                 continue
@@ -704,6 +716,14 @@ def _detect_liquidity_zones(
                 last_seen_at=max(p.open_time for p in cluster),
             ))
 
+    logger.info(
+        "Liquidity diagnostics: bars=%d swings=%d confirmed_highs=%d "
+        "confirmed_lows=%d median_range=%.10f tolerance=%.10f "
+        "largest_high_cluster=%d largest_low_cluster=%d zones=%d",
+        len(bars), len(swings), confirmed_highs, confirmed_lows,
+        median_range, tolerance_value,
+        largest_cluster_sizes[0], largest_cluster_sizes[1], len(zones),
+    )
     return sorted(zones, key=lambda z: z.first_seen_at)
 
 
