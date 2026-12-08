@@ -716,7 +716,7 @@ def _detect_liquidity_zones(
                 last_seen_at=max(p.open_time for p in cluster),
             ))
 
-    logger.info(
+    logger.warning(
         "Liquidity diagnostics: bars=%d swings=%d confirmed_highs=%d "
         "confirmed_lows=%d median_range=%.10f tolerance=%.10f "
         "largest_high_cluster=%d largest_low_cluster=%d zones=%d",
