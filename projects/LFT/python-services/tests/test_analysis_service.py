@@ -648,6 +648,21 @@ class TestLiquidityZones:
         swings[1].confirmed = False
         assert _detect_liquidity_zones(bars, swings, lookback=2) == []
 
+    def test_accepts_equal_highs_within_widened_volatility_tolerance(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        # Median candle range is 0.004, so the 25% tolerance is 0.001.
+        swings = [
+            self._swing(bars[3], SwingType.HIGH, 1.0020),
+            self._swing(bars[10], SwingType.HIGH, 1.0028),
+        ]
+        zones = _detect_liquidity_zones(bars, swings, lookback=2)
+        assert len(zones) == 1
+        assert zones[0].touch_count == 2
+
     def test_single_pivot_is_not_a_liquidity_pool(self):
         from app.services.analysis_service import _detect_liquidity_zones
         bars = [
