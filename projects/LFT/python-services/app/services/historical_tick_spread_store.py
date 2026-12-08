@@ -45,8 +45,11 @@ def aggregate_tick_spreads(
     """Aggregate valid chronological ticks into one spread-statistics row per bar."""
     grouped: dict[int, list[int]] = defaultdict(list)
     for tick in ticks:
-        timestamp = int(tick["time_msc"])
-        spread = int(tick["spread_points"])
+        if isinstance(tick, dict):
+            timestamp = int(tick["time_msc"])
+            spread = int(tick["spread_points"])
+        else:
+            timestamp, spread = int(tick[0]), int(tick[1])
         if timestamp < 0 or spread < 0:
             raise ValueError("Tick timestamps and spread points must be non-negative.")
         grouped[_bar_open(timestamp, timeframe)].append(spread)
