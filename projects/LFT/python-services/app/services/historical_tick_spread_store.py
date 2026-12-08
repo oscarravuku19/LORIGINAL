@@ -80,10 +80,10 @@ class HistoricalTickSpreadStore:
     """Thread-safe SQLite store for aggregated per-bar tick spread statistics."""
 
     def __init__(self, database_path: str | None = None) -> None:
-        configured = database_path or os.environ.get(
-            "LFT_TICK_SPREAD_DB", "data/historical_tick_spreads.sqlite3"
+        configured = database_path or os.environ.get("LFT_TICK_SPREAD_DB")
+        self.path = Path(configured) if configured else (
+            Path(__file__).resolve().parents[2] / "data" / "historical_tick_spreads.sqlite3"
         )
-        self.path = Path(configured)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         with self._connect() as db:
