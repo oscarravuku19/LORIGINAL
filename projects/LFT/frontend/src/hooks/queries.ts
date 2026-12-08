@@ -15,7 +15,8 @@ export const qk = {
   indicator: (s: string, tf: string, name: string, period: number, from?: string) =>
     ['analysis', 'indicator', s, tf, name, period, from ?? null] as const,
   swings: (s: string, tf: string, from?: string) => ['analysis', 'swings', s, tf, from ?? null] as const,
-  structureEvents: (s: string, tf: string, from?: string) => ['analysis', 'structure-events', s, tf, from ?? null] as const,\n  fvg: (s: string, tf: string, from?: string) => ['analysis', 'fvg', s, tf, from ?? null] as const,
+  structureEvents: (s: string, tf: string, from?: string) => ['analysis', 'structure-events', s, tf, from ?? null] as const,
+  fvg: (s: string, tf: string, from?: string) => ['analysis', 'fvg', s, tf, from ?? null] as const,
   sr: (s: string, tf: string) => ['analysis', 'sr', s, tf] as const,
   pyHealth: ['python', 'health'] as const,
   pyMt5: ['python', 'mt5'] as const,
