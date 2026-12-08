@@ -66,7 +66,10 @@ final class BacktestFixtures {
     }
 
     static HistoricalSeries series(String symbol, String tf, List<Bar> bars, Integer spreadPoints) {
-        return new HistoricalSeries(symbol, tf, bars, bars.stream().map(b -> spreadPoints).toList(), 0, 1);
+        List<Integer> barSpreads = bars.stream().map(b -> spreadPoints).toList();
+        List<Instant> firstTickTimes = bars.stream().map(Bar::openTimeUtc).toList();
+        List<Integer> firstTickSpreads = bars.stream().map(b -> spreadPoints).toList();
+        return new HistoricalSeries(symbol, tf, bars, barSpreads, firstTickTimes, firstTickSpreads, 0, 1);
     }
 
     static BacktestParams params(Instant from, Instant to, SpreadMode mode, Integer fixedSpread, String slippage, String commission,
