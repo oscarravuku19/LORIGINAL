@@ -85,12 +85,17 @@ class ZonePrimitive implements ISeriesPrimitive<Time> {
           const x0 = z.from !== null ? (chart.timeScale().timeToCoordinate(ts(z.from)) ?? 0) : 0;
           const support = z.overlay === 'support';
           const sel = z.id === this.selected;
-          const rgb = support ? '63,178,127' : '224,85,97';
+          const bullishFvg = z.overlay === 'fvg' && z.direction === 'BULLISH';
+          const rgb = z.overlay === 'fvg'
+            ? bullishFvg ? '63,178,127' : '224,85,97'
+            : support ? '63,178,127' : '224,85,97';
+          const fillAlpha = sel ? 0.26 : z.overlay !== 'fvg' ? 0.11 : z.status === 'FILLED' ? 0.035 : z.status === 'PARTIALLY_FILLED' ? 0.075 : 0.13;
+          const strokeAlpha = sel ? 0.9 : z.overlay !== 'fvg' ? 0.45 : z.status === 'FILLED' ? 0.2 : 0.55;
           const top = Math.min(yTop, yBottom) * vr;
           const height = Math.max(1, Math.abs(yBottom - yTop) * vr);
-          ctx.fillStyle = `rgba(${rgb},${sel ? 0.26 : 0.11})`;
+          ctx.fillStyle = `rgba(${rgb},${fillAlpha})`;
           ctx.fillRect(x0 * hr, top, scope.bitmapSize.width - x0 * hr, height);
-          ctx.strokeStyle = `rgba(${rgb},${sel ? 0.9 : 0.45})`;
+          ctx.strokeStyle = `rgba(${rgb},${strokeAlpha})`;
           ctx.lineWidth = Math.max(1, hr);
           ctx.strokeRect(x0 * hr, top, scope.bitmapSize.width - x0 * hr, height);
         }
