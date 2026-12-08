@@ -80,12 +80,12 @@ public class BacktestEngine {
     static final List<String> ASSUMPTIONS = List.of(
             "Resolution: every bar of the signal timeframe is the finest data used. Intrabar order is unknown: if stop-loss and take-profit are both reachable inside one bar the stop-loss is taken (conservative).",
             "Bar prices are MT5 bid prices. BUY positions are opened at ask (= bar open + spread) and closed at bid; SELL positions are opened at bid and closed at ask (= bar price + spread).",
-            "Entry is at the open of the bar after the signal bar, only if that bar opens exactly at the signal bar's close (no weekend/holiday gap); otherwise the candidate is skipped.",
+            "Entry is at the first recorded tick of the next contiguous bar in BAR mode (or its open in FIXED mode); preparation and risk checks run at that timestamp. Missing first-tick observations fail closed.",
             "Spread comes from the spread field of the bar being filled (spreadMode BAR) or a fixed number of points (FIXED). The MT5 bar spread is a single value per bar, not the tick-by-tick spread.",
             "Slippage (points) is adverse on entry, on stop-loss fills and on time-based market exits; take-profit fills are exact. A stop gapped through is filled at the bar open (no extra slippage).",
             "Exit time: gap exits carry the bar open time, intrabar and time-based exits carry the bar close time (the true intrabar time is unknown). Month statistics use the exit time, session statistics the entry time.",
             "Commission = commissionPerLotPerSide x volume x 2, charged when the trade closes.",
-            "Trade preparation (when the risk engine is DefaultRiskEngine): the strategy take-profit is recomputed from the simulated executable entry (BUY ask = next open + spread, SELL bid = next open) by TradeIntentPreparer, exactly as live; deviation and maximum stop are re-checked there and by the risk engine. Rejections are reported with stage PREPARATION.",
+            "Trade preparation (when the risk engine is DefaultRiskEngine) runs at the scheduled entry quote; the strategy take-profit is recomputed from the simulated executable entry and deviation / maximum stop are re-checked before risk evaluation.",
             "Swap: when swapPerLotPerNight is supplied, each weekday 21:00 UTC rollover crossed while open charges that amount per lot (Wednesday counts 3 nights); the rates are constants (ASSUMED), real swaps change over time. Without rates swap is NOT MODELLED and the cost data is incomplete.",
             "Broker stop level: the risk engine rejects SL/TP closer than stops_level points to the simulated quote; freeze level is not modelled.",
             "Profit = price difference / trade_tick_size x trade_tick_value (profit or loss variant) x volume, using the spec snapshot in this report. Tick values of cross-currency instruments are constants taken from that snapshot; the real value drifts with the exchange rate, so money amounts of instruments whose profit currency is not the account currency are approximate (risk-based sizing and R multiples use the same constants and stay self-consistent).",
@@ -846,7 +846,6 @@ public class BacktestEngine {
                     balance, contextEquity, BigDecimal.ZERO, contextEquity, null, 100, "DEMO", true, true);
             Map<String, SymbolSpec> quotes = new LinkedHashMap<>();
             List<BrokerPosition> positions = new ArrayList<>();
-            int pendingTicket = 0;
             for (SymState x : states) {
                 if (x == target) {
                     quotes.put(x.symbol, quoted(x.spec, bid, ask));
@@ -859,12 +858,6 @@ public class BacktestEngine {
                     positions.add(new BrokerPosition(pos.ticket, pos.ticket, x.symbol, pos.buy ? "BUY" : "SELL", pos.volume, pos.entry,
                             pos.sl, pos.tp, markPrice(x, pos), markPnl(x, pos), BigDecimal.ZERO, pos.entryTime.getEpochSecond(), null, 0,
                             "BACKTEST"));
-                }
-                if (x.pending != null) {
-                    TradeIntent in = x.pending.intent();
-                    positions.add(new BrokerPosition(--pendingTicket, pendingTicket, x.symbol, in.side().name(), x.pending.decision().volume(),
-                            in.entryReference(), in.stopLoss(), in.takeProfit(), in.entryReference(), BigDecimal.ZERO, BigDecimal.ZERO,
-                            t.getEpochSecond(), null, 0, "BACKTEST-PENDING"));
                 }
             }
             return new RiskContext(acct, quotes, positions, balance.subtract(dayStartBalance), dayStartBalance,
