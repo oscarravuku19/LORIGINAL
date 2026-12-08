@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getCandles, getMt5Candles, getTick } from '../../services/market';
 import { pythonEnabled } from '../../lib/http';
-import { useIndicator, useStructureEvents, useSupportResistance, useSwings } from '../../hooks/queries';
+import { useFairValueGaps, useIndicator, useStructureEvents, useSupportResistance, useSwings } from '../../hooks/queries';
 import { fromMt5, fromStored, type BarConversion } from './bars';
 import { readBrokerWall, type TerminalTimeframe } from './brokerTime';
 import { TickStream, type StreamState } from './ticks';
@@ -89,6 +89,7 @@ export function useTerminalAnalysis(symbol: string, tf: TerminalTimeframe, fromI
   const atr = useIndicator(symbol, tf, 'ATR', 14, fromIso);
   const swings = useSwings(symbol, tf, fromIso);
   const structureEvents = useStructureEvents(symbol, tf, fromIso);
+  const fairValueGaps = useFairValueGaps(symbol, tf, fromIso);
   const sr = useSupportResistance(symbol, tf);
 
   const lines = useMemo(
@@ -99,7 +100,7 @@ export function useTerminalAnalysis(symbol: string, tf: TerminalTimeframe, fromI
     () => ({ rsi: toPoints(rsi.data), adx: toPoints(adx.data), diPlus: toPoints(diPlus.data), diMinus: toPoints(diMinus.data), atr: toPoints(atr.data) }),
     [rsi.data, adx.data, diPlus.data, diMinus.data, atr.data],
   );
-  const pending = [ema20, ema50, ema200, rsi, adx, diPlus, diMinus, atr, swings, structureEvents, sr].some((q) => q.isPending && q.fetchStatus !== 'idle');
-  const failed = [ema20, ema50, ema200, rsi, adx, diPlus, diMinus, atr, swings, structureEvents, sr].some((q) => q.isError);
-  return { lines, panels, swings: swings.data ?? [], structureEvents: structureEvents.data ?? [], sr: sr.data ?? [], pending, failed };
+  const pending = [ema20, ema50, ema200, rsi, adx, diPlus, diMinus, atr, swings, structureEvents, fairValueGaps, sr].some((q) => q.isPending && q.fetchStatus !== 'idle');
+  const failed = [ema20, ema50, ema200, rsi, adx, diPlus, diMinus, atr, swings, structureEvents, fairValueGaps, sr].some((q) => q.isError);
+  return { lines, panels, swings: swings.data ?? [], structureEvents: structureEvents.data ?? [], fairValueGaps: fairValueGaps.data ?? [], sr: sr.data ?? [], pending, failed };
 }
