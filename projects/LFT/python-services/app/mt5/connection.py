@@ -214,6 +214,130 @@ class Mt5ConnectionManager:
             "last_server_time_raw": int(rows[-1]["time"]) if rows else None,
         }
 
+    def get_historical_ticks_diagnostics(
+        self, symbol: str, server_from: int, server_to: int,
+    ) -> dict[str, Any]:
+        """
+        Summarize raw MT5 bid/ask ticks in [server_from, server_to).
+        MT5's copy_ticks_range requires UTC datetime arguments; these are created
+        from the supplied raw epoch values without applying a local-time shift.
+        Read-only, bounded to seven days, and never initializes or reconnects MT5.
+        """
+        from datetime import datetime, timezone
+        from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+        import math
+
+        if not MT5_AVAILABLE or not self._initialized:
+            raise RuntimeError("Existing MT5 connection is not initialized.")
+        if not symbol or len(symbol) > 32:
+            raise ValueError("Invalid symbol.")
+        if server_from < 946684800 or server_to <= server_from:
+            raise ValueError("Use a valid half-open raw server-time window.")
+        if server_to - server_from > 7 * 86400:
+            raise ValueError("Historical tick diagnostic window is limited to 7 days.")
+
+        try:
+            if not mt5.symbol_select(symbol, True):
+                raise RuntimeError("MT5 could not select the requested symbol.")
+            info = mt5.symbol_info(symbol)
+            if info is None:
+                raise RuntimeError("MT5 symbol metadata is unavailable.")
+            point = Decimal(str(getattr(info, "point", 0)))
+            digits = getattr(info, "digits", None)
+            if not point.is_finite() or point <= 0:
+                raise RuntimeError("MT5 symbol point size is unavailable or invalid.")
+            start_dt = datetime.fromtimestamp(server_from, tz=timezone.utc)
+            end_dt = datetime.fromtimestamp(server_to, tz=timezone.utc)
+            ticks = mt5.copy_ticks_range(symbol, start_dt, end_dt, mt5.COPY_TICKS_ALL)
+        except ValueError:
+            raise
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"Historical tick query failed: {type(exc).__name__}") from exc
+
+        if ticks is None:
+            error = mt5.last_error()
+            raise RuntimeError(f"MT5 returned no ticks array (last_error={error!r}).")
+
+        names = tuple(getattr(getattr(ticks, "dtype", None), "names", None) or ())
+        required = {"time", "bid", "ask"}
+        if not required.issubset(names):
+            raise RuntimeError("MT5 tick data is missing one or more required fields: time, bid, ask.")
+
+        raw_count = len(ticks)
+        missing_quotes = 0
+        crossed_quotes = 0
+        zero_spreads = 0
+        spreads: list[int] = []
+        times: list[int] = []
+        start_ms, end_ms = server_from * 1000, server_to * 1000
+
+        for tick in ticks:
+            raw_seconds = int(tick["time"])
+            raw_ms = int(tick["time_msc"]) if "time_msc" in names else raw_seconds * 1000
+            if raw_ms < start_ms or raw_ms >= end_ms:
+                continue
+            times.append(raw_ms)
+            try:
+                bid = Decimal(str(float(tick["bid"])))
+                ask = Decimal(str(float(tick["ask"])))
+            except (TypeError, ValueError, InvalidOperation):
+                missing_quotes += 1
+                continue
+            if not bid.is_finite() or not ask.is_finite() or bid <= 0 or ask <= 0:
+                missing_quotes += 1
+                continue
+            if ask < bid:
+                crossed_quotes += 1
+                continue
+            spread_points = int(((ask - bid) / point).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            if spread_points == 0:
+                zero_spreads += 1
+            spreads.append(spread_points)
+
+        spreads.sort()
+
+        def percentile(values: list[int], p: float) -> float | None:
+            if not values:
+                return None
+            rank = max(1, math.ceil(p * len(values)))
+            return float(values[rank - 1])
+
+        def median(values: list[int]) -> float | None:
+            if not values:
+                return None
+            middle = len(values) // 2
+            if len(values) % 2:
+                return float(values[middle])
+            return (values[middle - 1] + values[middle]) / 2.0
+
+        return {
+            "source": "MT5.copy_ticks_range",
+            "read_only": True,
+            "symbol": symbol,
+            "server_from": server_from,
+            "server_to_exclusive": server_to,
+            "window_seconds": server_to - server_from,
+            "raw_record_count": raw_count,
+            "in_window_tick_count": len(times),
+            "valid_quote_count": len(spreads),
+            "missing_or_nonpositive_quote_count": missing_quotes,
+            "crossed_quote_count": crossed_quotes,
+            "zero_spread_count": zero_spreads,
+            "positive_spread_count": sum(value > 0 for value in spreads),
+            "spread_unit": "MT5 points",
+            "point_size": str(point),
+            "digits": int(digits) if isinstance(digits, int) else None,
+            "spread_min": min(spreads) if spreads else None,
+            "spread_median": median(spreads),
+            "spread_average": round(sum(spreads) / len(spreads), 3) if spreads else None,
+            "spread_p95": percentile(spreads, 0.95),
+            "spread_max": max(spreads) if spreads else None,
+            "first_tick_time_msc": min(times) if times else None,
+            "last_tick_time_msc": max(times) if times else None,
+        }
+
     def get_status(self) -> Mt5ConnectionStatus:
         if not MT5_AVAILABLE:
             return Mt5ConnectionStatus(
