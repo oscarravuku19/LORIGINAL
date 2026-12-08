@@ -103,7 +103,7 @@ def test_mt5_tick_import_normalizes_quotes_without_reinitializing(monkeypatch):
     )
 
     assert result["valid_quote_count"] == 3
-    assert [x["spread_points"] for x in result["ticks"]] == [8, 40, 10]
+    assert [x[1] for x in result["ticks"]] == [8, 40, 10]
     assert calls["start"] == datetime.fromtimestamp(START, tz=timezone.utc)
     assert calls["end"] == datetime.fromtimestamp(START + 7200, tz=timezone.utc)
     assert calls["flags"] == 0
