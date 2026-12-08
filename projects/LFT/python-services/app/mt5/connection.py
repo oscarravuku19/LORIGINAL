@@ -162,6 +162,58 @@ class Mt5ConnectionManager:
             "terminal_trade_expert": getattr(account_info, "trade_expert", None),
         }
 
+    def get_historical_rates_diagnostics(
+        self, symbol: str, timeframe: str, server_from: int, server_to: int,
+    ) -> dict[str, Any]:
+        """
+        Read-only summary of raw MT5 historical rates for a half-open server-time window.
+        Does not initialize/reconnect MT5 and never returns order or account secrets.
+        """
+        if not MT5_AVAILABLE or not self._initialized:
+            raise RuntimeError("Existing MT5 connection is not initialized.")
+        if not symbol or len(symbol) > 32:
+            raise ValueError("Invalid symbol.")
+        if server_from < 946684800 or server_to <= server_from:
+            raise ValueError("Use a valid half-open raw server-time window.")
+        if server_to - server_from > 366 * 86400:
+            raise ValueError("Diagnostic window is limited to 366 days.")
+        from app.mt5.timeframes import get_mt5_timeframe
+        try:
+            tf = get_mt5_timeframe(timeframe)
+            if not mt5.symbol_select(symbol, True):
+                raise RuntimeError("MT5 could not select the requested symbol.")
+            rates = mt5.copy_rates_range(symbol, tf, server_from, server_to - 1)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"Raw historical-rate query failed: {type(exc).__name__}") from exc
+        if rates is None:
+            error = mt5.last_error()
+            raise RuntimeError(f"MT5 returned no rates array (last_error={error!r}).")
+        names = tuple(getattr(getattr(rates, "dtype", None), "names", None) or ())
+        rows = list(rates)
+        spread_present = "spread" in names
+        tick_volume_present = "tick_volume" in names
+        spreads = [int(row["spread"]) for row in rows] if spread_present else []
+        volumes = [int(row["tick_volume"]) for row in rows] if tick_volume_present else []
+        return {
+            "source": "MT5.copy_rates_range",
+            "read_only": True,
+            "symbol": symbol,
+            "timeframe": timeframe.upper(),
+            "server_from": server_from,
+            "server_to_exclusive": server_to,
+            "raw_record_count": len(rows),
+            "fields": list(names),
+            "spread_field_present": spread_present,
+            "spread_zero_count": sum(value == 0 for value in spreads),
+            "spread_missing_or_negative_count": sum(value < 0 for value in spreads) if spread_present else len(rows),
+            "tick_volume_field_present": tick_volume_present,
+            "tick_volume_zero_count": sum(value == 0 for value in volumes),
+            "first_server_time_raw": int(rows[0]["time"]) if rows else None,
+            "last_server_time_raw": int(rows[-1]["time"]) if rows else None,
+        }
+
     def get_status(self) -> Mt5ConnectionStatus:
         if not MT5_AVAILABLE:
             return Mt5ConnectionStatus(
