@@ -410,8 +410,14 @@ public class BacktestEngine {
                 states.add(st);
                 SeriesCoverage sc = cov.stream().filter(c -> c.timeframe().equals(strategy.signalTimeframe())).findFirst().orElseThrow();
                 if (p.spreadMode() == SpreadMode.BAR && sc.bars() > 0 && sc.zeroOrMissingSpreadBars() * 20 > sc.bars()) {
-                    warnings.add(symbol + ": " + sc.zeroOrMissingSpreadBars() + " of " + sc.bars() + " " + sc.timeframe()
-                            + " bars report spread 0 or none; simulated spread cost is understated for those bars (consider spreadMode FIXED)");
+                    String spreadWarning = symbol + ": " + sc.zeroOrMissingSpreadBars() + " of " + sc.bars() + " " + sc.timeframe()
+                            + " bars report spread 0 or none";
+                    if (p.fixedSpreadPoints() != null && p.fixedSpreadPoints() > 0) {
+                        warnings.add(spreadWarning + "; configured fixed fallback of " + p.fixedSpreadPoints()
+                                + " points is used for those bars");
+                    } else {
+                        warnings.add(spreadWarning + "; BAR mode rejects zero/missing spread bars unless a positive fixedSpreadPoints fallback is configured");
+                    }
                 }
                 if (sc.barsInEvaluationWindow() == 0) {
                     warnings.add(symbol + ": no " + sc.timeframe() + " bars inside the evaluation window (history starts at " + sc.firstBarOpenUtc() + ")");
@@ -473,10 +479,14 @@ public class BacktestEngine {
         BigDecimal spreadPoints(Series s, int idx) {
             if (p.spreadMode() == SpreadMode.FIXED) return BigDecimal.valueOf(p.fixedSpreadPoints());
             Integer v = s.spreads.get(idx);
-            if (v == null) {
-                if (p.fixedSpreadPoints() != null) return BigDecimal.valueOf(p.fixedSpreadPoints());
+            if (v == null || v == 0) {
+                if (p.fixedSpreadPoints() != null && p.fixedSpreadPoints() > 0) {
+                    return BigDecimal.valueOf(p.fixedSpreadPoints());
+                }
+                String problem = v == null ? "has no spread" : "has zero spread";
                 throw new BacktestDataException("bar " + s.bars.get(idx).openTimeUtc() + " of " + s.symbol + " " + s.timeframe
-                        + " has no spread and spreadMode is BAR (supply fixedSpreadPoints as the fallback or use FIXED)");
+                        + " " + problem + " and spreadMode is BAR; zero/missing spread is not treated as free execution "
+                        + "(supply a positive fixedSpreadPoints fallback or use FIXED with a positive spread)");
             }
             if (v < 0) {
                 throw new BacktestDataException("bar " + s.bars.get(idx).openTimeUtc() + " of " + s.symbol + " has a negative spread " + v);
