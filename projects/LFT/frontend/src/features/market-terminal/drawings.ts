@@ -72,7 +72,8 @@ export function fvgToDrawings(gaps: FairValueGapResponse[], symbol: string, time
   const out: ZoneDrawing[] = [];
   for (const gap of gaps) {
     if (gap.direction !== 'BULLISH' && gap.direction !== 'BEARISH') continue;
-    if (!Number.isFinite(gap.lowerPrice) || !Number.isFinite(gap.upperPrice) || gap.upperPrice <= gap.lowerPrice) continue;
+    if (gap.status !== 'ACTIVE' && gap.status !== 'PARTIALLY_FILLED' && gap.status !== 'FILLED') continue;
+    if (!Number.isFinite(gap.lowerPrice) || !Number.isFinite(gap.upperPrice) || !Number.isFinite(gap.gapSize) || gap.upperPrice <= gap.lowerPrice) continue;
     const from = readBrokerWall(gap.formationTime);
     if (from === null) continue;
     const range = `${formatPrice(gap.lowerPrice, digits)} – ${formatPrice(gap.upperPrice, digits)}`;
