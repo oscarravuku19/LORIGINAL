@@ -2,7 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { refreshIntervals } from '../lib/env';
 import { pythonEnabled } from '../lib/http';
 import * as m from '../services/market';
-import type { InstrumentResponse, StructureEventResponse } from '../types/api';
+import type { FairValueGapResponse, InstrumentResponse, StructureEventResponse } from '../types/api';
 
 export const qk = {
   systemHealth: ['system', 'health'] as const,
@@ -15,7 +15,7 @@ export const qk = {
   indicator: (s: string, tf: string, name: string, period: number, from?: string) =>
     ['analysis', 'indicator', s, tf, name, period, from ?? null] as const,
   swings: (s: string, tf: string, from?: string) => ['analysis', 'swings', s, tf, from ?? null] as const,
-  structureEvents: (s: string, tf: string, from?: string) => ['analysis', 'structure-events', s, tf, from ?? null] as const,
+  structureEvents: (s: string, tf: string, from?: string) => ['analysis', 'structure-events', s, tf, from ?? null] as const,\n  fvg: (s: string, tf: string, from?: string) => ['analysis', 'fvg', s, tf, from ?? null] as const,
   sr: (s: string, tf: string) => ['analysis', 'sr', s, tf] as const,
   pyHealth: ['python', 'health'] as const,
   pyMt5: ['python', 'mt5'] as const,
@@ -95,6 +95,15 @@ export function useStructureEvents(symbol: string, timeframe: string, from?: str
     queryKey: qk.structureEvents(symbol, timeframe, from),
     queryFn: () => m.getStructureEvents(symbol, timeframe, from),
     enabled: !!symbol && !!from,
+    refetchInterval: refreshIntervals.analysisSeries,
+  });
+}
+
+export function useFairValueGaps(symbol: string, timeframe: string, from?: string) {
+  return useQuery<FairValueGapResponse[]>({
+    queryKey: qk.fvg(symbol, timeframe, from),
+    queryFn: () => m.getFairValueGaps(symbol, timeframe, from),
+    enabled: !!symbol,
     refetchInterval: refreshIntervals.analysisSeries,
   });
 }

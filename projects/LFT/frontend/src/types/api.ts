@@ -176,6 +176,20 @@ export interface StructureEventResponse {
   description: string;
 }
 
+export interface FairValueGapResponse {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  direction: 'BULLISH' | 'BEARISH' | string;
+  lowerPrice: number;
+  upperPrice: number;
+  gapSize: number;
+  firstCandleTime: IsoInstant;
+  formationTime: IsoInstant;
+  mitigationTime: IsoInstant | null;
+  status: 'ACTIVE' | 'PARTIALLY_FILLED' | 'FILLED' | string;
+}
+
 export interface SupportResistanceLevelResponse {
   id: string;
   symbol: string;

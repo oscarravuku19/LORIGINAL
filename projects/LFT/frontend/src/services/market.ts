@@ -13,7 +13,7 @@ import type {
   PythonCandle,
   PythonTick,
   SupportResistanceLevelResponse,
-  StructureEventResponse,
+  StructureEventResponse,\n  FairValueGapResponse,
   SwingPointResponse,
   SystemHealth,
 } from '../types/api';
@@ -100,6 +100,21 @@ export async function getStructureEvents(symbol: string, timeframe: string, from
       await api.get<ApiEnvelope<StructureEventResponse[]>>(`/api/v1/analysis/${enc(symbol)}/structure-events`, {
         params: { timeframe, ...(from ? { from } : {}) },
       }),
+    ) ?? []
+  );
+}
+
+export async function getFairValueGaps(
+  symbol: string,
+  timeframe: string,
+  from?: string,
+): Promise<FairValueGapResponse[]> {
+  return (
+    unwrap(
+      await api.get<ApiEnvelope<FairValueGapResponse[]>>(
+        `/api/v1/analysis/${enc(symbol)}/fvg-zones`,
+        { params: { timeframe, ...(from ? { from } : {}) } },
+      ),
     ) ?? []
   );
 }

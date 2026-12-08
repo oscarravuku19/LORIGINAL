@@ -1,6 +1,7 @@
 package com.loriginal.lft.analytics.controller;
 
 import com.loriginal.lft.analytics.dto.AnalysisRequest;
+import com.loriginal.lft.analytics.dto.FairValueGapResponse;
 import com.loriginal.lft.analytics.dto.AnalysisResponse;
 import com.loriginal.lft.analytics.dto.IndicatorResultResponse;
 import com.loriginal.lft.analytics.dto.MarketClassificationResponse;
@@ -159,6 +160,28 @@ public class AnalysisController {
                     analysisService.getStructureEvents(symbol, timeframe, from, to);
             return ResponseEntity.ok(ApiResponse.success(
                     results.size() + " structure events.", results));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Query persisted Fair Value Gaps and their mitigation status.
+     * Example: GET /api/v1/analysis/EURUSD/fvg-zones?timeframe=H1
+     */
+    @GetMapping("/{symbol}/fvg-zones")
+    public ResponseEntity<ApiResponse<List<FairValueGapResponse>>> getFairValueGaps(
+            @PathVariable String symbol,
+            @RequestParam String timeframe,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to
+    ) {
+        try {
+            List<FairValueGapResponse> results =
+                    analysisService.getFairValueGaps(symbol, timeframe, from, to);
+            return ResponseEntity.ok(ApiResponse.success(
+                    results.size() + " Fair Value Gaps.", results));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error(e.getMessage()));

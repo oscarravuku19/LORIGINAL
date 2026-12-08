@@ -24,6 +24,7 @@ from app.models.analysis import (
     OhlcvBar, SrLevelType, SupportResistanceLevel,
     SwingPoint, SwingType,
     MarketStructureEvent, StructureDirection, StructureEventType,
+    FairValueGap, FairValueGapStatus, FvgDirection,
     TrendDirection, TrendStrength, VolatilityRegime,
 )
 
@@ -168,6 +169,7 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
         )
 
     # ── Support / Resistance ──────────────────────────────────────────────────
+    fvg_zones = _detect_fair_value_gaps(bars)
     sr_levels: list[SupportResistanceLevel] = []
     if swing_points:
         sr_levels = _cluster_sr_levels(swing_points, closes[-1] if closes else 0.0)
@@ -218,6 +220,7 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
         indicators=indicators,
         swing_points=swing_points,
         structure_events=structure_events,
+        fvg_zones=fvg_zones,
         sr_levels=sr_levels,
         classifications=classifications,
         insufficient_data_warnings=warnings,
@@ -558,6 +561,69 @@ def _detect_market_structure(
 
 
 # ── Support / Resistance clustering ──────────────────────────────────────────
+
+
+
+def _detect_fair_value_gaps(
+    bars: list[OhlcvBar],
+) -> list[FairValueGap]:
+    """Detect three-candle Fair Value Gaps and subsequent mitigation."""
+    zones: list[FairValueGap] = []
+
+    for i in range(2, len(bars)):
+        first = bars[i - 2]
+        formation = bars[i]
+
+        direction = None
+        lower = None
+        upper = None
+
+        if formation.low > first.high:
+            direction = FvgDirection.BULLISH
+            lower = first.high
+            upper = formation.low
+        elif formation.high < first.low:
+            direction = FvgDirection.BEARISH
+            lower = formation.high
+            upper = first.low
+
+        if direction is None:
+            continue
+
+        mitigation_time = None
+        status = FairValueGapStatus.ACTIVE
+
+        # The formation candle cannot mitigate its own FVG.
+        for later in bars[i + 1:]:
+            if direction == FvgDirection.BULLISH:
+                touched = later.low <= upper
+                fully_filled = later.low <= lower
+            else:
+                touched = later.high >= lower
+                fully_filled = later.high >= upper
+
+            if touched and mitigation_time is None:
+                mitigation_time = later.open_time
+
+            if fully_filled:
+                status = FairValueGapStatus.FILLED
+                break
+            if touched:
+                status = FairValueGapStatus.PARTIALLY_FILLED
+
+        zones.append(FairValueGap(
+            direction=direction,
+            lower_price=lower,
+            upper_price=upper,
+            gap_size=upper - lower,
+            first_candle_time=first.open_time,
+            formation_time=formation.open_time,
+            mitigation_time=mitigation_time,
+            status=status,
+        ))
+
+    return zones
+
 
 def _cluster_sr_levels(
     swings: list[SwingPoint],

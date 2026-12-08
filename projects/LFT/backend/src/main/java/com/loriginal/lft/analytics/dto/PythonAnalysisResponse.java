@@ -14,5 +14,6 @@ public record PythonAnalysisResponse(
         @JsonProperty("sr_levels")       List<PythonSrLevel> srLevels,
         @JsonProperty("classifications") List<PythonMarketClassification> classifications,
         @JsonProperty("structure_events") List<PythonStructureEvent> structureEvents,
+        @JsonProperty("fvg_zones") List<PythonFairValueGap> fvgZones,
         @JsonProperty("insufficient_data_warnings") List<String> insufficientDataWarnings
 ) {}

@@ -12,5 +12,6 @@ public record AnalysisResponse(
         int swingPointsPersisted,
         int srLevelsPersisted,
         int structureEventsPersisted,
+        int fvgZonesPersisted,
         List<String> warnings
 ) {}

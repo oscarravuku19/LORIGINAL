@@ -89,6 +89,29 @@ class MarketStructureEvent(BaseModel):
     description: str
 
 
+class FvgDirection(str, Enum):
+    BULLISH = "BULLISH"
+    BEARISH = "BEARISH"
+
+
+class FairValueGapStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    FILLED = "FILLED"
+
+
+class FairValueGap(BaseModel):
+    """Three-candle price imbalance and its subsequent mitigation state."""
+    direction: FvgDirection
+    lower_price: Decimal
+    upper_price: Decimal
+    gap_size: Decimal
+    first_candle_time: datetime
+    formation_time: datetime
+    mitigation_time: datetime | None = None
+    status: FairValueGapStatus = FairValueGapStatus.ACTIVE
+
+
 class SrLevelType(str, Enum):
     SUPPORT    = "SUPPORT"
     RESISTANCE = "RESISTANCE"
@@ -140,6 +163,7 @@ class AnalysisResponse(BaseModel):
     indicators:      List[IndicatorPoint]
     swing_points:    List[SwingPoint]
     structure_events: List[MarketStructureEvent] = Field(default=[])
+    fvg_zones: List[FairValueGap] = Field(default_factory=list)
     sr_levels:       List[SupportResistanceLevel]
     classifications: List[MarketClassification]
 

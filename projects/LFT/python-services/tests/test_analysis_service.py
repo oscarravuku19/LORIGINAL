@@ -13,6 +13,7 @@ from decimal import Decimal
 import pytest
 
 from app.models.analysis import (
+    FvgDirection, FairValueGapStatus,
     AnalysisRequest, OhlcvBar, SwingType, SwingPoint,
     StructureEventType, StructureDirection,
     TrendDirection, TrendStrength, VolatilityRegime,
@@ -27,6 +28,7 @@ from app.services.analysis_service import (
     _classify_volatility,
     _detect_swings,
     _detect_market_structure,
+    _detect_fair_value_gaps,
     _cluster_sr_levels,
     analyse,
 )
@@ -373,6 +375,99 @@ class TestMarketStructure:
 
 
 # ── Classification tests ──────────────────────────────────────────────────────
+
+
+
+# Fair Value Gap tests
+
+class TestFairValueGaps:
+
+    def _bars(self, ranges):
+        return [
+            make_bar(
+                close=(high + low) / 2,
+                high=high,
+                low=low,
+                i=i,
+            )
+            for i, (high, low) in enumerate(ranges)
+        ]
+
+    def test_detects_bullish_gap(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11)])
+        zones = _detect_fair_value_gaps(bars)
+
+        assert len(zones) == 1
+        zone = zones[0]
+        assert zone.direction == FvgDirection.BULLISH
+        assert zone.lower_price == Decimal("10")
+        assert zone.upper_price == Decimal("11")
+        assert zone.gap_size == Decimal("1")
+        assert zone.status == FairValueGapStatus.ACTIVE
+        assert zone.mitigation_time is None
+
+    def test_detects_bearish_gap(self):
+        bars = self._bars([(11, 10), (10, 8), (9, 7)])
+        zones = _detect_fair_value_gaps(bars)
+
+        assert len(zones) == 1
+        zone = zones[0]
+        assert zone.direction == FvgDirection.BEARISH
+        assert zone.lower_price == Decimal("9")
+        assert zone.upper_price == Decimal("10")
+        assert zone.gap_size == Decimal("1")
+        assert zone.status == FairValueGapStatus.ACTIVE
+
+    def test_bullish_gap_becomes_partially_filled(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11), (12, 10.5)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.PARTIALLY_FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_bullish_gap_becomes_fully_filled(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11), (12, 9.8)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_bearish_gap_becomes_partially_filled(self):
+        bars = self._bars([(11, 10), (10, 8), (9, 7), (9.5, 8)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.PARTIALLY_FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_bearish_gap_becomes_fully_filled(self):
+        bars = self._bars([(11, 10), (10, 8), (9, 7), (10.2, 8)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_formation_candle_does_not_mitigate_its_own_gap(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.ACTIVE
+        assert zone.mitigation_time is None
+
+    def test_overlapping_ranges_do_not_create_gap(self):
+        bars = self._bars([(10, 9), (11, 9.5), (10.5, 9.2)])
+        assert _detect_fair_value_gaps(bars) == []
+
+    def test_first_mitigation_time_is_preserved_when_later_filled(self):
+        bars = self._bars([
+            (10, 9), (12, 10), (13, 11),
+            (12, 10.5), (12, 9.8),
+        ])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+
 
 class TestClassification:
 

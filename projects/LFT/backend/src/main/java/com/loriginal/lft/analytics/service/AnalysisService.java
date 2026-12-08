@@ -1,6 +1,9 @@
 package com.loriginal.lft.analytics.service;
 
 import com.loriginal.lft.analytics.dto.AnalysisRequest;
+import com.loriginal.lft.analytics.dto.FairValueGapResponse;
+import com.loriginal.lft.analytics.entity.FairValueGap;
+import com.loriginal.lft.analytics.repository.FairValueGapRepository;
 import com.loriginal.lft.analytics.dto.AnalysisResponse;
 import com.loriginal.lft.analytics.dto.IndicatorResultResponse;
 import com.loriginal.lft.analytics.dto.MarketClassificationResponse;
@@ -71,6 +74,7 @@ public class AnalysisService {
     private final SwingPointRepository           swingRepository;
     private final SupportResistanceLevelRepository srRepository;
     private final StructureEventRepository structureEventRepository;
+    private final FairValueGapRepository fairValueGapRepository;
     private final AnalyticsClient                analyticsClient;
 
     public AnalysisService(
@@ -81,6 +85,7 @@ public class AnalysisService {
             SwingPointRepository swingRepository,
             SupportResistanceLevelRepository srRepository,
             StructureEventRepository structureEventRepository,
+            FairValueGapRepository fairValueGapRepository,
             AnalyticsClient analyticsClient
     ) {
         this.instrumentRepository    = instrumentRepository;
@@ -90,6 +95,7 @@ public class AnalysisService {
         this.swingRepository         = swingRepository;
         this.srRepository            = srRepository;
         this.structureEventRepository = structureEventRepository;
+        this.fairValueGapRepository = fairValueGapRepository;
         this.analyticsClient         = analyticsClient;
     }
 
@@ -181,6 +187,7 @@ public class AnalysisService {
         int swings          = persistSwings(instrument, request.timeframe().toUpperCase(), pythonResult);
         int srLevels        = persistSrLevels(instrument, request.timeframe().toUpperCase(), pythonResult);
         int structureEvents = persistStructureEvents(instrument, request.timeframe().toUpperCase(), pythonResult);
+        int fvgZones = persistFairValueGaps(instrument, request.timeframe().toUpperCase(), pythonResult);
 
         log.info("Analysis persisted for {} {}: {} indicators, {} classifications, {} swings, {} SR levels, {} structure events",
                 instrument.getSymbol(), request.timeframe(),
@@ -190,7 +197,7 @@ public class AnalysisService {
                 instrument.getSymbol(),
                 request.timeframe().toUpperCase(),
                 pythonResult.barsAnalysed(),
-                indicators, classifications, swings, srLevels, structureEvents,
+                indicators, classifications, swings, srLevels, structureEvents, fvgZones,
                 pythonResult.insufficientDataWarnings() != null
                         ? pythonResult.insufficientDataWarnings()
                         : List.of()
@@ -259,6 +266,20 @@ public class AnalysisService {
         return structureEventRepository.findByRange(
                 instrument.getId(), timeframe.toUpperCase(), effectiveFrom, effectiveTo)
                 .stream().map(StructureEventResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<FairValueGapResponse> getFairValueGaps(
+            String symbol, String timeframe, Instant from, Instant to) {
+        Instrument instrument = requireInstrument(symbol);
+        Instant effectiveFrom = from != null ? from : Instant.EPOCH;
+        Instant effectiveTo = to != null ? to : Instant.now();
+        if (effectiveTo.isBefore(effectiveFrom)) {
+            throw new IllegalArgumentException("to must be on or after from.");
+        }
+        return fairValueGapRepository.findByRange(
+                instrument.getId(), timeframe.toUpperCase(), effectiveFrom, effectiveTo)
+                .stream().map(FairValueGapResponse::from).toList();
     }
 
     @Transactional(readOnly = true)
@@ -388,6 +409,79 @@ public class AnalysisService {
             }
         }
         return saved;
+    }
+
+    private int persistFairValueGaps(Instrument instrument, String timeframe,
+                                     PythonAnalysisResponse result) {
+        if (result.fvgZones() == null || result.fvgZones().isEmpty()) return 0;
+
+        int saved = 0;
+        for (var gap : result.fvgZones()) {
+            if (gap == null || gap.direction() == null
+                    || gap.lowerPrice() == null || gap.upperPrice() == null
+                    || gap.gapSize() == null || gap.firstCandleTime() == null
+                    || gap.formationTime() == null || gap.status() == null) {
+                log.warn("Skipping incomplete FVG for {} {}", instrument.getSymbol(), timeframe);
+                continue;
+            }
+            if (!List.of("BULLISH", "BEARISH").contains(gap.direction())
+                    || !List.of("ACTIVE", "PARTIALLY_FILLED", "FILLED").contains(gap.status())
+                    || gap.upperPrice().compareTo(gap.lowerPrice()) <= 0) {
+                log.warn("Skipping invalid FVG for {} {}", instrument.getSymbol(), timeframe);
+                continue;
+            }
+
+            var existing = fairValueGapRepository
+                    .findByInstrument_IdAndTimeframeAndFormationTime(
+                            instrument.getId(), timeframe, gap.formationTime());
+            if (existing.isPresent()) {
+                FairValueGap entity = existing.get();
+                int oldRank = fvgStatusRank(entity.getStatus());
+                int newRank = fvgStatusRank(gap.status());
+                boolean changed = false;
+                if (newRank > oldRank) {
+                    entity.setStatus(gap.status());
+                    changed = true;
+                }
+                if (gap.mitigationTime() != null
+                        && (entity.getMitigationTime() == null
+                        || gap.mitigationTime().isBefore(entity.getMitigationTime()))) {
+                    entity.setMitigationTime(gap.mitigationTime());
+                    changed = true;
+                }
+                if (changed) {
+                    fairValueGapRepository.save(entity);
+                    saved++;
+                }
+                continue;
+            }
+
+            FairValueGap entity = new FairValueGap();
+            entity.setId(UUID.randomUUID());
+            entity.setInstrument(instrument);
+            entity.setTimeframe(timeframe);
+            entity.setDirection(gap.direction());
+            entity.setLowerPrice(gap.lowerPrice());
+            entity.setUpperPrice(gap.upperPrice());
+            entity.setGapSize(gap.gapSize());
+            entity.setFirstCandleTime(gap.firstCandleTime());
+            entity.setFormationTime(gap.formationTime());
+            entity.setMitigationTime(gap.mitigationTime());
+            entity.setStatus(gap.status());
+            entity.setComputedAt(Instant.now());
+            fairValueGapRepository.save(entity);
+            saved++;
+        }
+        return saved;
+    }
+
+    private static int fvgStatusRank(String status) {
+        return switch (status) {
+            case "ACTIVE" -> 0;
+            case "PARTIALLY_FILLED" -> 1;
+            case "FILLED" -> 2;
+            default -> -1;
+        };
     }
 
     private int persistSrLevels(Instrument instrument, String timeframe,
