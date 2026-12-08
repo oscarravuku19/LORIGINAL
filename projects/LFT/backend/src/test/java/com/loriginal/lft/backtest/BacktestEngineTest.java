@@ -136,7 +136,7 @@ class BacktestEngineTest {
                 "1.1002 1.1020 1.0990 1.1010",
                 "1.1010 1.1020 1.1000 1.1015");
         HistoricalBarSource source = (symbol, tf, from, to) ->
-                BacktestFixtures.series(symbol, tf, bars, 10);
+                new HistoricalSeries(symbol, tf, bars, bars.stream().map(b -> 10).toList(), 0, 1);
         StubRisk risk = new StubRisk();
         ScriptedStrategy strategy = ScriptedStrategy.h1Only(1)
                 .at(close(0), candidate(Direction.BUY, close(0), "1.1000", "1.0950", "1.1100"));
