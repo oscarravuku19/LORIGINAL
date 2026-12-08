@@ -25,4 +25,4 @@ jobs:
           cache: maven
       - name: Run backend tests
         working-directory: projects/LFT/backend
-        run: ./mvnw --batch-mode --no-transfer-progress test
+        run: bash ./mvnw --batch-mode --no-transfer-progress test
