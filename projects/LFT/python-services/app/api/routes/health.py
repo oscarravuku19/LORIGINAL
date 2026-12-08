@@ -25,6 +25,30 @@ def mt5_status(
     return connection.get_status()
 
 
+@router.get("/mt5/diagnostics/ticks")
+def mt5_historical_ticks_diagnostics(
+    symbol: str,
+    server_from: int,
+    server_to: int,
+    connection: Mt5ConnectionManager = Depends(get_connection_manager),
+) -> dict:
+    """
+    Summarize raw MT5 historical bid/ask ticks in [server_from, server_to).
+    Read-only; maximum window is seven days and no reconnect/trading occurs.
+    """
+    from fastapi import HTTPException, status
+    try:
+        return connection.get_historical_ticks_diagnostics(
+            symbol=symbol,
+            server_from=server_from,
+            server_to=server_to,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
 @router.get("/mt5/diagnostics/rates")
 def mt5_historical_rates_diagnostics(
     symbol: str,
