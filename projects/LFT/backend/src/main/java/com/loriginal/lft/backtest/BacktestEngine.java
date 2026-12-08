@@ -837,7 +837,8 @@ public class BacktestEngine {
             BigDecimal contextEquity = balance;
             for (SymState x : states) {
                 for (Position pos : x.open) {
-                    BigDecimal mark = x == target ? (pos.buy ? bid : ask) : markPrice(x, pos);
+                    BigDecimal mark = x == target ? (pos.buy ? bid : ask)
+                            : x.lastClose == null ? pos.entry : markPrice(x, pos);
                     contextEquity = contextEquity.add(money(x.spec, pos.buy, pos.entry, mark, pos.volume)
                             .subtract(commission(pos.volume)).setScale(2, RoundingMode.HALF_EVEN));
                 }
