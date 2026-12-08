@@ -1,6 +1,7 @@
 package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonHistoricalSpreadDto;
 import com.loriginal.lft.market.dto.PythonInstrumentDto;
 import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import org.slf4j.Logger;
