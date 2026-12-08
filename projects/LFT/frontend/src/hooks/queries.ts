@@ -2,7 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { refreshIntervals } from '../lib/env';
 import { pythonEnabled } from '../lib/http';
 import * as m from '../services/market';
-import type { FairValueGapResponse, InstrumentResponse, StructureEventResponse } from '../types/api';
+import type { FairValueGapResponse, InstrumentResponse, LiquidityZoneResponse, StructureEventResponse } from '../types/api';
 
 export const qk = {
   systemHealth: ['system', 'health'] as const,
@@ -17,6 +17,7 @@ export const qk = {
   swings: (s: string, tf: string, from?: string) => ['analysis', 'swings', s, tf, from ?? null] as const,
   structureEvents: (s: string, tf: string, from?: string) => ['analysis', 'structure-events', s, tf, from ?? null] as const,
   fvg: (s: string, tf: string, from?: string) => ['analysis', 'fvg', s, tf, from ?? null] as const,
+  liquidity: (s: string, tf: string, from?: string) => ['analysis', 'liquidity', s, tf, from ?? null] as const,
   sr: (s: string, tf: string) => ['analysis', 'sr', s, tf] as const,
   pyHealth: ['python', 'health'] as const,
   pyMt5: ['python', 'mt5'] as const,
@@ -104,6 +105,15 @@ export function useFairValueGaps(symbol: string, timeframe: string, from?: strin
   return useQuery<FairValueGapResponse[]>({
     queryKey: qk.fvg(symbol, timeframe, from),
     queryFn: () => m.getFairValueGaps(symbol, timeframe, from),
+    enabled: !!symbol && !!from,
+    refetchInterval: refreshIntervals.analysisSeries,
+  });
+}
+
+export function useLiquidityZones(symbol: string, timeframe: string, from?: string) {
+  return useQuery<LiquidityZoneResponse[]>({
+    queryKey: qk.liquidity(symbol, timeframe, from),
+    queryFn: () => m.getLiquidityZones(symbol, timeframe, from),
     enabled: !!symbol && !!from,
     refetchInterval: refreshIntervals.analysisSeries,
   });

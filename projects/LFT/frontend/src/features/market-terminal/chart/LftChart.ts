@@ -84,13 +84,14 @@ class ZonePrimitive implements ISeriesPrimitive<Time> {
           if (yTop === null || yBottom === null) continue;
           const x0 = z.from !== null ? (chart.timeScale().timeToCoordinate(ts(z.from)) ?? 0) : 0;
           const support = z.overlay === 'support';
+          const liquidity = z.overlay === 'liquidity';
           const sel = z.id === this.selected;
           const bullishFvg = z.overlay === 'fvg' && z.direction === 'BULLISH';
-          const rgb = z.overlay === 'fvg'
+          const rgb = liquidity ? '217,164,64' : z.overlay === 'fvg'
             ? bullishFvg ? '63,178,127' : '224,85,97'
             : support ? '63,178,127' : '224,85,97';
-          const fillAlpha = sel ? 0.26 : z.overlay !== 'fvg' ? 0.11 : z.status === 'FILLED' ? 0.035 : z.status === 'PARTIALLY_FILLED' ? 0.075 : 0.13;
-          const strokeAlpha = sel ? 0.9 : z.overlay !== 'fvg' ? 0.45 : z.status === 'FILLED' ? 0.2 : 0.55;
+          const fillAlpha = sel ? 0.26 : liquidity ? 0.14 : z.overlay !== 'fvg' ? 0.11 : z.status === 'FILLED' ? 0.035 : z.status === 'PARTIALLY_FILLED' ? 0.075 : 0.13;
+          const strokeAlpha = sel ? 0.9 : liquidity ? 0.65 : z.overlay !== 'fvg' ? 0.45 : z.status === 'FILLED' ? 0.2 : 0.55;
           const top = Math.min(yTop, yBottom) * vr;
           const height = Math.max(1, Math.abs(yBottom - yTop) * vr);
           ctx.fillStyle = `rgba(${rgb},${fillAlpha})`;

@@ -1,7 +1,7 @@
 import { formatPrice } from '../../utils/format';
 import { formatServerTime, readBrokerWall, type BrokerWallSeconds } from './brokerTime';
 import type { OverlayId, OverlayOrigin, Visibility } from './overlays';
-import type { FairValueGapResponse, StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import type { FairValueGapResponse, LiquidityZoneResponse, StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
 import type { ScanReport } from '../../types/strategy';
 
 export interface DrawingDetail {
@@ -100,6 +100,36 @@ export function fvgToDrawings(gaps: FairValueGapResponse[], symbol: string, time
         { label: 'Detection timeframe', value: timeframe },
         { label: 'Source analysis', value: `Persisted FVG analysis · GET /api/v1/analysis/${symbol}/fvg-zones` },
         { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    });
+  }
+  return out;
+}
+
+
+export function liquidityToDrawings(zones: LiquidityZoneResponse[], symbol: string, timeframe: string, digits: number): ZoneDrawing[] {
+  const out: ZoneDrawing[] = [];
+  for (const zone of zones) {
+    if (zone.zoneType !== 'EQUAL_HIGHS' && zone.zoneType !== 'EQUAL_LOWS') continue;
+    if (![zone.levelPrice, zone.zoneLow, zone.zoneHigh, zone.tolerance].every(Number.isFinite) || zone.zoneHigh <= zone.zoneLow || zone.touchCount < 2) continue;
+    const from = readBrokerWall(zone.firstSeenAt);
+    if (from === null) continue;
+    const highPool = zone.zoneType === 'EQUAL_HIGHS';
+    out.push({
+      id: `liq-${zone.id}`, kind: 'zone', overlay: 'liquidity', origin: 'LFT_ANALYSIS',
+      title: `${highPool ? 'Equal highs' : 'Equal lows'} ${formatPrice(zone.levelPrice, digits)}`,
+      low: zone.zoneLow, high: zone.zoneHigh, from,
+      details: [
+        { label: 'Pattern', value: highPool ? 'Equal highs (buy-side liquidity)' : 'Equal lows (sell-side liquidity)' },
+        { label: 'Liquidity level', value: formatPrice(zone.levelPrice, digits) },
+        { label: 'Price range', value: `${formatPrice(zone.zoneLow, digits)} – ${formatPrice(zone.zoneHigh, digits)}` },
+        { label: 'Matching pivots', value: String(zone.touchCount) },
+        { label: 'Matching tolerance', value: formatPrice(zone.tolerance, digits) },
+        { label: 'First pivot', value: formatServerTime(from, false) },
+        { label: 'Last pivot', value: formatServerTime(readBrokerWall(zone.lastSeenAt), false) },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Source analysis', value: `Confirmed swing clustering · GET /api/v1/analysis/${symbol}/liquidity-zones` },
+        { label: 'Origin', value: 'LFT analysis (not a trade or sweep prediction)' },
       ],
     });
   }

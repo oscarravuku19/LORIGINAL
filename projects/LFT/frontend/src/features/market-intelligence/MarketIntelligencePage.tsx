@@ -15,7 +15,7 @@ import { TerminalChart, type EngineStatus } from '../market-terminal/TerminalCha
 import { LiveQuoteBar } from '../market-terminal/LiveQuoteBar';
 import { OverlayPanel } from '../market-terminal/OverlayPanel';
 import { DrawingInspector } from '../market-terminal/DrawingInspector';
-import { fvgToDrawings, signalsToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, type Drawing } from '../market-terminal/drawings';
+import { fvgToDrawings, liquidityToDrawings, signalsToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, type Drawing } from '../market-terminal/drawings';
 import { DataHealthStrip } from '../market-terminal/DataHealthStrip';
 import { useLatestScan, useStrategies } from '../../hooks/ops';
 import { useOverlayVisibility } from '../market-terminal/overlays';
@@ -45,7 +45,8 @@ export default function MarketIntelligencePage() {
   const analysis = useTerminalAnalysis(symbol, tf, fromIso);
   const zones = useMemo(() => srToDrawings(analysis.sr, symbol, tf, digits), [analysis.sr, symbol, tf, digits]);
   const fvgZones = useMemo(() => fvgToDrawings(analysis.fairValueGaps, symbol, tf, digits), [analysis.fairValueGaps, symbol, tf, digits]);
-  const allZones = useMemo(() => [...zones, ...fvgZones], [zones, fvgZones]);
+  const liquidityZones = useMemo(() => liquidityToDrawings(analysis.liquidity, symbol, tf, digits), [analysis.liquidity, symbol, tf, digits]);
+  const allZones = useMemo(() => [...zones, ...fvgZones, ...liquidityZones], [zones, fvgZones, liquidityZones]);
   const markers = useMemo(() => swingsToDrawings(analysis.swings, symbol, tf, digits), [analysis.swings, symbol, tf, digits]);
   const structureMarkers = useMemo(() => structureEventsToDrawings(analysis.structureEvents, symbol, tf, digits), [analysis.structureEvents, symbol, tf, digits]);
   // Strategy signals from the latest scan (in-memory on the backend; 404 = no scan yet, which simply draws nothing).
@@ -80,6 +81,7 @@ export default function MarketIntelligencePage() {
     bos: structureMarkers.filter((d) => d.overlay === 'bos').length,
     choch: structureMarkers.filter((d) => d.overlay === 'choch').length,
     fvg: fvgZones.length,
+    liquidity: liquidityZones.length,
     support: zones.filter((z) => z.overlay === 'support').length,
     resistance: zones.filter((z) => z.overlay === 'resistance').length,
     rsi: analysis.panels.rsi.length,

@@ -176,6 +176,13 @@ export interface StructureEventResponse {
   description: string;
 }
 
+export interface LiquidityZoneResponse {
+  id: string; symbol: string; timeframe: string;
+  zoneType: 'EQUAL_HIGHS' | 'EQUAL_LOWS' | string;
+  levelPrice: number; zoneLow: number; zoneHigh: number; tolerance: number;
+  touchCount: number; firstSeenAt: IsoInstant; lastSeenAt: IsoInstant;
+}
+
 export interface FairValueGapResponse {
   id: string;
   symbol: string;

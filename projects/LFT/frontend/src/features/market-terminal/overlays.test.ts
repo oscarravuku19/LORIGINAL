@@ -1,7 +1,7 @@
 ﻿import { beforeEach, describe, expect, it } from 'vitest';
 import { OVERLAYS, STORAGE_KEY, overlayVisibility } from './overlays';
-import { fvgToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, pickDrawing } from './drawings';
-import type { FairValueGapResponse, StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import { fvgToDrawings, liquidityToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, pickDrawing } from './drawings';
+import type { FairValueGapResponse, LiquidityZoneResponse, StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -34,13 +34,13 @@ describe('overlay visibility preferences', () => {
     expect(overlayVisibility.get().choch).toBe(true);
   });
 
-  it('cannot enable planned overlays, even via storage', () => {
-    overlayVisibility.set('liquidity', true);
+  it('cannot enable overlays that are still planned, even via storage', () => {
+    overlayVisibility.set('orderBlocks', true);
     overlayVisibility.setAll(true);
-    expect(overlayVisibility.get().liquidity).toBe(false);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ liquidity: true, entry: true }));
+    expect(overlayVisibility.get().orderBlocks).toBe(false);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ orderBlocks: true, entry: true }));
     overlayVisibility.reset();
-    expect(overlayVisibility.get()).toMatchObject({ liquidity: false, entry: false });
+    expect(overlayVisibility.get()).toMatchObject({ orderBlocks: false, entry: false });
   });
 
   it('falls back to defaults on corrupt storage', () => {
@@ -123,5 +123,23 @@ describe('LFT drawings', () => {
     expect(pickDrawing({ time: t, price: 1.0 }, zones, markers)?.id).toBe('sw-s');
     expect(pickDrawing({ time: null, price: 1.0805 }, zones, markers)?.id).toBe('sr-a');
     expect(pickDrawing({ time: null, price: 1.5 }, zones, markers)).toBeNull();
+  });
+});
+
+const liquidityZones: LiquidityZoneResponse[] = [
+  { id: 'l1', symbol: 'EURUSD', timeframe: 'H1', zoneType: 'EQUAL_HIGHS', levelPrice: 1.0873, zoneLow: 1.0871, zoneHigh: 1.0875, tolerance: 0.0002, touchCount: 3, firstSeenAt: '2026-12-01T08:00:00Z', lastSeenAt: '2026-12-03T14:00:00Z' },
+  { id: 'l2', symbol: 'EURUSD', timeframe: 'H1', zoneType: 'EQUAL_LOWS', levelPrice: 1.0800, zoneLow: 1.0798, zoneHigh: 1.0802, tolerance: 0.0002, touchCount: 2, firstSeenAt: '2026-12-02T08:00:00Z', lastSeenAt: '2026-12-04T14:00:00Z' },
+];
+
+describe('liquidity drawings', () => {
+  it('converts equal highs and equal lows into selectable chart zones', () => {
+    const drawings = liquidityToDrawings(liquidityZones, 'EURUSD', 'H1', 5);
+    expect(drawings).toHaveLength(2);
+    expect(drawings.map(d => d.overlay)).toEqual(['liquidity', 'liquidity']);
+    expect(drawings[0]).toMatchObject({ low: 1.0871, high: 1.0875, from: expect.any(Number) });
+    const details = Object.fromEntries(drawings[0]!.details.map(d => [d.label, d.value]));
+    expect(details).toMatchObject({ Pattern: 'Equal highs (buy-side liquidity)', 'Matching pivots': '3', 'Detection timeframe': 'H1' });
+    overlayVisibility.set('liquidity', false);
+    expect(visibleDrawings(drawings, overlayVisibility.get())).toEqual([]);
   });
 });

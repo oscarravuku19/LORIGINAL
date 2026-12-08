@@ -64,7 +64,7 @@ export const OVERLAYS: OverlayDef[] = [
   { id: 'choch', label: 'Change of Character', group: 'structure', origin: 'LFT_ANALYSIS', availability: 'available', source: 'Confirmed break against the established market bias' },
   { id: 'support', label: 'Support zones', group: 'levels', origin: 'LFT_ANALYSIS', availability: 'available', source: 'S/R clustering of swing lows', color: '#3fb27f' },
   { id: 'resistance', label: 'Resistance zones', group: 'levels', origin: 'LFT_ANALYSIS', availability: 'available', source: 'S/R clustering of swing highs', color: '#e05561' },
-  { id: 'liquidity', label: 'Liquidity zones', group: 'levels', origin: 'LFT_ANALYSIS', availability: 'planned' },
+  { id: 'liquidity', label: 'Liquidity zones', group: 'levels', origin: 'LFT_ANALYSIS', availability: 'available', source: 'Equal highs / equal lows from confirmed swing pivots', color: '#d9a440' },
   { id: 'fvg', label: 'Fair Value Gaps', group: 'patterns', origin: 'LFT_ANALYSIS', availability: 'available', source: 'Three-candle imbalance zones · persisted analysis' },
   { id: 'orderBlocks', label: 'Order blocks', group: 'patterns', origin: 'LFT_ANALYSIS', availability: 'planned' },
   { id: 'trendlines', label: 'Trendlines', group: 'patterns', origin: 'LFT_ANALYSIS', availability: 'planned' },

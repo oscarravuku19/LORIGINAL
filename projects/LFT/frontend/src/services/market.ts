@@ -15,6 +15,7 @@ import type {
   SupportResistanceLevelResponse,
   StructureEventResponse,
   FairValueGapResponse,
+  LiquidityZoneResponse,
   SwingPointResponse,
   SystemHealth,
 } from '../types/api';
@@ -118,6 +119,13 @@ export async function getFairValueGaps(
       ),
     ) ?? []
   );
+}
+
+export async function getLiquidityZones(symbol: string, timeframe: string, from?: string): Promise<LiquidityZoneResponse[]> {
+  return unwrap(await api.get<ApiEnvelope<LiquidityZoneResponse[]>>(
+    `/api/v1/analysis/${enc(symbol)}/liquidity-zones`,
+    { params: { timeframe, ...(from ? { from } : {}) } },
+  )) ?? [];
 }
 
 export async function getSupportResistance(symbol: string, timeframe: string): Promise<SupportResistanceLevelResponse[]> {
