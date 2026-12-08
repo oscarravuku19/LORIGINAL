@@ -152,6 +152,7 @@ class TestJavaToPythonContract:
         assert "bars_analysed"   in resp_dict
         assert "indicators"      in resp_dict
         assert "swing_points"    in resp_dict
+        assert "structure_events" in resp_dict
         assert "sr_levels"       in resp_dict
         assert "classifications" in resp_dict
         assert "insufficient_data_warnings" in resp_dict

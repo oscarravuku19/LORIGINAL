@@ -9,14 +9,17 @@ import com.loriginal.lft.analytics.dto.PythonAnalysisResponse;
 import com.loriginal.lft.analytics.dto.PythonOhlcvBar;
 import com.loriginal.lft.analytics.dto.SupportResistanceLevelResponse;
 import com.loriginal.lft.analytics.dto.SwingPointResponse;
+import com.loriginal.lft.analytics.dto.StructureEventResponse;
 import com.loriginal.lft.analytics.entity.IndicatorResult;
 import com.loriginal.lft.analytics.entity.MarketClassification;
 import com.loriginal.lft.analytics.entity.SupportResistanceLevel;
 import com.loriginal.lft.analytics.entity.SwingPoint;
+import com.loriginal.lft.analytics.entity.StructureEvent;
 import com.loriginal.lft.analytics.repository.IndicatorResultRepository;
 import com.loriginal.lft.analytics.repository.MarketClassificationRepository;
 import com.loriginal.lft.analytics.repository.SupportResistanceLevelRepository;
 import com.loriginal.lft.analytics.repository.SwingPointRepository;
+import com.loriginal.lft.analytics.repository.StructureEventRepository;
 import com.loriginal.lft.market.entity.Instrument;
 import com.loriginal.lft.market.entity.TimeStatus;
 import com.loriginal.lft.market.entity.Timeframe;
@@ -67,6 +70,7 @@ public class AnalysisService {
     private final MarketClassificationRepository classificationRepository;
     private final SwingPointRepository           swingRepository;
     private final SupportResistanceLevelRepository srRepository;
+    private final StructureEventRepository structureEventRepository;
     private final AnalyticsClient                analyticsClient;
 
     public AnalysisService(
@@ -76,6 +80,7 @@ public class AnalysisService {
             MarketClassificationRepository classificationRepository,
             SwingPointRepository swingRepository,
             SupportResistanceLevelRepository srRepository,
+            StructureEventRepository structureEventRepository,
             AnalyticsClient analyticsClient
     ) {
         this.instrumentRepository    = instrumentRepository;
@@ -84,6 +89,7 @@ public class AnalysisService {
         this.classificationRepository = classificationRepository;
         this.swingRepository         = swingRepository;
         this.srRepository            = srRepository;
+        this.structureEventRepository = structureEventRepository;
         this.analyticsClient         = analyticsClient;
     }
 
@@ -174,16 +180,17 @@ public class AnalysisService {
         int classifications = persistClassifications(instrument, request.timeframe().toUpperCase(), pythonResult);
         int swings          = persistSwings(instrument, request.timeframe().toUpperCase(), pythonResult);
         int srLevels        = persistSrLevels(instrument, request.timeframe().toUpperCase(), pythonResult);
+        int structureEvents = persistStructureEvents(instrument, request.timeframe().toUpperCase(), pythonResult);
 
-        log.info("Analysis persisted for {} {}: {} indicators, {} classifications, {} swings, {} SR levels",
+        log.info("Analysis persisted for {} {}: {} indicators, {} classifications, {} swings, {} SR levels, {} structure events",
                 instrument.getSymbol(), request.timeframe(),
-                indicators, classifications, swings, srLevels);
+                indicators, classifications, swings, srLevels, structureEvents);
 
         return new AnalysisResponse(
                 instrument.getSymbol(),
                 request.timeframe().toUpperCase(),
                 pythonResult.barsAnalysed(),
-                indicators, classifications, swings, srLevels,
+                indicators, classifications, swings, srLevels, structureEvents,
                 pythonResult.insufficientDataWarnings() != null
                         ? pythonResult.insufficientDataWarnings()
                         : List.of()
@@ -241,6 +248,17 @@ public class AnalysisService {
         return swingRepository.findByRange(
                 instrument.getId(), timeframe.toUpperCase(), effectiveFrom, effectiveTo)
                 .stream().map(SwingPointResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<StructureEventResponse> getStructureEvents(
+            String symbol, String timeframe, Instant from, Instant to) {
+        Instrument instrument = requireInstrument(symbol);
+        Instant effectiveFrom = from != null ? from : Instant.EPOCH;
+        Instant effectiveTo = to != null ? to : Instant.now();
+        return structureEventRepository.findByRange(
+                instrument.getId(), timeframe.toUpperCase(), effectiveFrom, effectiveTo)
+                .stream().map(StructureEventResponse::from).toList();
     }
 
     @Transactional(readOnly = true)
@@ -328,6 +346,46 @@ public class AnalysisService {
                 swingRepository.save(s);
                 saved++;
             } catch (DataIntegrityViolationException ignored) {}
+        }
+        return saved;
+    }
+
+    private int persistStructureEvents(Instrument instrument, String timeframe,
+                                       PythonAnalysisResponse result) {
+        if (result.structureEvents() == null || result.structureEvents().isEmpty()) return 0;
+
+        int saved = 0;
+        for (var event : result.structureEvents()) {
+            if (event == null || event.eventType() == null || event.direction() == null
+                    || event.levelPrice() == null || event.pivotTime() == null
+                    || event.confirmationTime() == null || event.breakTime() == null
+                    || event.closePrice() == null || event.description() == null) {
+                log.warn("Skipping incomplete structure event for {} {}", instrument.getSymbol(), timeframe);
+                continue;
+            }
+            if (structureEventRepository
+                    .existsByInstrumentIdAndTimeframeAndEventTypeAndDirectionAndPivotTimeAndBreakTime(
+                            instrument.getId(), timeframe, event.eventType(), event.direction(),
+                            event.pivotTime(), event.breakTime())) continue;
+            try {
+                StructureEvent entity = new StructureEvent();
+                entity.setId(UUID.randomUUID());
+                entity.setInstrument(instrument);
+                entity.setTimeframe(timeframe);
+                entity.setEventType(event.eventType());
+                entity.setDirection(event.direction());
+                entity.setLevelPrice(event.levelPrice());
+                entity.setPivotTime(event.pivotTime());
+                entity.setConfirmationTime(event.confirmationTime());
+                entity.setBreakTime(event.breakTime());
+                entity.setClosePrice(event.closePrice());
+                entity.setDescription(event.description());
+                entity.setComputedAt(Instant.now());
+                structureEventRepository.save(entity);
+                saved++;
+            } catch (DataIntegrityViolationException ignored) {
+                // A concurrent analysis run may have inserted the same event.
+            }
         }
         return saved;
     }

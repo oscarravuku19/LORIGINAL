@@ -68,6 +68,27 @@ class SwingPoint(BaseModel):
     confirmed: bool  # True once the full lookback window exists on both sides
 
 
+class StructureEventType(str, Enum):
+    BOS = "BOS"
+    CHOCH = "CHOCH"
+
+
+class StructureDirection(str, Enum):
+    BULLISH = "BULLISH"
+    BEARISH = "BEARISH"
+
+
+class MarketStructureEvent(BaseModel):
+    event_type: StructureEventType
+    direction: StructureDirection
+    level_price: Decimal
+    pivot_time: datetime
+    confirmation_time: datetime
+    break_time: datetime
+    close_price: Decimal
+    description: str
+
+
 class SrLevelType(str, Enum):
     SUPPORT    = "SUPPORT"
     RESISTANCE = "RESISTANCE"
@@ -118,6 +139,7 @@ class AnalysisResponse(BaseModel):
     bars_analysed:   int
     indicators:      List[IndicatorPoint]
     swing_points:    List[SwingPoint]
+    structure_events: List[MarketStructureEvent] = Field(default=[])
     sr_levels:       List[SupportResistanceLevel]
     classifications: List[MarketClassification]
 

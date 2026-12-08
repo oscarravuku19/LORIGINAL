@@ -12,7 +12,11 @@ from decimal import Decimal
 
 import pytest
 
-from app.models.analysis import AnalysisRequest, OhlcvBar, SwingType, TrendDirection, TrendStrength, VolatilityRegime
+from app.models.analysis import (
+    AnalysisRequest, OhlcvBar, SwingType, SwingPoint,
+    StructureEventType, StructureDirection,
+    TrendDirection, TrendStrength, VolatilityRegime,
+)
 from app.services.analysis_service import (
     _atr,
     _ema,
@@ -22,6 +26,7 @@ from app.services.analysis_service import (
     _classify_trend_strength,
     _classify_volatility,
     _detect_swings,
+    _detect_market_structure,
     _cluster_sr_levels,
     analyse,
 )
@@ -286,6 +291,85 @@ class TestSwings:
             # Last 2 bars (days 10, 11) are unconfirmed
             if day >= 10:
                 assert not s.confirmed
+
+
+# ── BOS / CHOCH market structure tests ────────────────────────────────────────
+
+class TestMarketStructure:
+
+    def _bars(self, closes):
+        from datetime import timedelta
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        return [
+            OhlcvBar(
+                open_time=base + timedelta(hours=i),
+                open=Decimal(str(close)),
+                high=Decimal(str(max(close, 10.0) + 0.5)),
+                low=Decimal(str(min(close, 7.0) - 0.5)),
+                close=Decimal(str(close)),
+            )
+            for i, close in enumerate(closes)
+        ]
+
+    def _swings(self, bars):
+        return [
+            SwingPoint(
+                open_time=bars[1].open_time,
+                swing_type=SwingType.HIGH,
+                price=Decimal("10"),
+                lookback=1,
+                confirmed=True,
+            ),
+            SwingPoint(
+                open_time=bars[2].open_time,
+                swing_type=SwingType.LOW,
+                price=Decimal("7"),
+                lookback=1,
+                confirmed=True,
+            ),
+        ]
+
+    def test_bullish_break_then_bearish_choch(self):
+        bars = self._bars([8, 9, 8, 9, 11, 8, 6])
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+
+        assert len(events) == 2
+        assert events[0].event_type == StructureEventType.BOS
+        assert events[0].direction == StructureDirection.BULLISH
+        assert events[0].break_time == bars[4].open_time
+        assert events[0].confirmation_time == bars[2].open_time
+
+        assert events[1].event_type == StructureEventType.CHOCH
+        assert events[1].direction == StructureDirection.BEARISH
+        assert events[1].break_time == bars[6].open_time
+
+    def test_wick_only_break_does_not_create_event(self):
+        bars = self._bars([8, 9, 8, 9, 9.5, 8, 8])
+        bars[4].high = Decimal("11")
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+        assert events == []
+
+    def test_unconfirmed_swing_is_ignored(self):
+        bars = self._bars([8, 9, 8, 9, 11, 8, 6])
+        swings = self._swings(bars)
+        swings[0].confirmed = False
+
+        events = _detect_market_structure(bars, swings, 1)
+        assert all(event.direction != StructureDirection.BULLISH for event in events)
+
+    def test_break_before_confirmation_is_ignored(self):
+        bars = self._bars([8, 9, 11, 8, 8, 8, 6])
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+        assert all(event.break_time != bars[2].open_time for event in events)
+
+    def test_price_already_beyond_level_before_confirmation_is_not_a_break(self):
+        bars = self._bars([8, 9, 11, 12, 13, 8, 6])
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+        assert all(event.direction != StructureDirection.BULLISH for event in events)
+
+    def test_empty_swings_return_no_events(self):
+        bars = self._bars([8, 9, 8, 9, 11])
+        assert _detect_market_structure(bars, [], 1) == []
 
 
 # ── Classification tests ──────────────────────────────────────────────────────

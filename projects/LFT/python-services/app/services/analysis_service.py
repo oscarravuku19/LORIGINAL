@@ -23,6 +23,7 @@ from app.models.analysis import (
     IndicatorPoint, MarketClassification,
     OhlcvBar, SrLevelType, SupportResistanceLevel,
     SwingPoint, SwingType,
+    MarketStructureEvent, StructureDirection, StructureEventType,
     TrendDirection, TrendStrength, VolatilityRegime,
 )
 
@@ -159,6 +160,13 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
     else:
         swing_points = _detect_swings(bars, lookback)
 
+    # ── BOS / CHOCH market structure ─────────────────────────────────────────
+    structure_events: list[MarketStructureEvent] = []
+    if swing_points:
+        structure_events = _detect_market_structure(
+            bars, swing_points, lookback
+        )
+
     # ── Support / Resistance ──────────────────────────────────────────────────
     sr_levels: list[SupportResistanceLevel] = []
     if swing_points:
@@ -209,6 +217,7 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
         bars_analysed=n,
         indicators=indicators,
         swing_points=swing_points,
+        structure_events=structure_events,
         sr_levels=sr_levels,
         classifications=classifications,
         insufficient_data_warnings=warnings,
@@ -445,6 +454,107 @@ def _detect_swings(bars: list[OhlcvBar], lookback: int) -> list[SwingPoint]:
             ))
 
     return result
+
+
+# ── BOS / CHOCH market structure ──────────────────────────────────────────────
+
+def _detect_market_structure(
+    bars: list[OhlcvBar],
+    swing_points: list[SwingPoint],
+    lookback: int,
+) -> list[MarketStructureEvent]:
+    """
+    Detect close-confirmed breaks of confirmed swing levels.
+
+    A swing at index p becomes usable only after its confirmation candle
+    at p + lookback has completed. A break can only occur on a later bar.
+    Wick-only penetrations do not count.
+
+    The first break establishes the initial bias and is classified as BOS.
+    A break against the established bias is classified as CHOCH.
+    A break in the established direction is classified as BOS.
+
+    If one candle closes through both an eligible high and low level,
+    that candle is ignored as structurally ambiguous.
+    """
+    if not bars or not swing_points:
+        return []
+
+    index_by_time = {bar.open_time: i for i, bar in enumerate(bars)}
+    eligible: list[tuple[int, int, SwingPoint]] = []
+
+    for swing in swing_points:
+        if not swing.confirmed:
+            continue
+        pivot_index = index_by_time.get(swing.open_time)
+        if pivot_index is None:
+            continue
+
+        confirmation_index = pivot_index + lookback
+        if confirmation_index < len(bars):
+            eligible.append((pivot_index, confirmation_index, swing))
+
+    eligible.sort(key=lambda item: (item[1], item[0]))
+
+    consumed: set[datetime] = set()
+    bias: StructureDirection | None = None
+    events: list[MarketStructureEvent] = []
+
+    for bar_index, bar in enumerate(bars):
+        crossed_highs = [
+            item for item in eligible
+            if item[2].swing_type == SwingType.HIGH
+            and item[2].open_time not in consumed
+            and item[1] < bar_index
+            and bar_index > 0 and bars[bar_index - 1].close <= item[2].price and bar.close > item[2].price
+        ]
+        crossed_lows = [
+            item for item in eligible
+            if item[2].swing_type == SwingType.LOW
+            and item[2].open_time not in consumed
+            and item[1] < bar_index
+            and bar_index > 0 and bars[bar_index - 1].close >= item[2].price and bar.close < item[2].price
+        ]
+
+        # Do not invent an ordering when both sides break on one candle.
+        if bool(crossed_highs) == bool(crossed_lows):
+            continue
+
+        direction = (
+            StructureDirection.BULLISH if crossed_highs
+            else StructureDirection.BEARISH
+        )
+        candidates = crossed_highs if crossed_highs else crossed_lows
+        pivot_index, confirmation_index, swing = max(
+            candidates, key=lambda item: item[0]
+        )
+
+        event_type = (
+            StructureEventType.CHOCH
+            if bias is not None and direction != bias
+            else StructureEventType.BOS
+        )
+
+        confirmation_time = bars[confirmation_index].open_time
+        events.append(MarketStructureEvent(
+            event_type=event_type,
+            direction=direction,
+            level_price=swing.price,
+            pivot_time=swing.open_time,
+            confirmation_time=confirmation_time,
+            break_time=bar.open_time,
+            close_price=bar.close,
+            description=(
+                f"{event_type.value}: {direction.value.lower()} close "
+                f"broke confirmed {swing.swing_type.value.lower()} "
+                f"at {swing.price}"
+            ),
+        ))
+
+        consumed.add(swing.open_time)
+        bias = direction
+
+    return events
 
 
 # ── Support / Resistance clustering ──────────────────────────────────────────

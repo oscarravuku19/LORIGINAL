@@ -6,6 +6,7 @@ import com.loriginal.lft.analytics.dto.IndicatorResultResponse;
 import com.loriginal.lft.analytics.dto.MarketClassificationResponse;
 import com.loriginal.lft.analytics.dto.SupportResistanceLevelResponse;
 import com.loriginal.lft.analytics.dto.SwingPointResponse;
+import com.loriginal.lft.analytics.dto.StructureEventResponse;
 import com.loriginal.lft.analytics.service.AnalysisService;
 import com.loriginal.lft.common.ApiResponse;
 import org.springframework.http.HttpStatus;
@@ -136,6 +137,28 @@ public class AnalysisController {
             List<SwingPointResponse> results =
                     analysisService.getSwings(symbol, timeframe, from, to);
             return ResponseEntity.ok(ApiResponse.success(results.size() + " swing points.", results));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Query confirmed BOS and CHOCH events.
+     * Example: GET /api/v1/analysis/EURUSD/structure-events?timeframe=H1
+     */
+    @GetMapping("/{symbol}/structure-events")
+    public ResponseEntity<ApiResponse<List<StructureEventResponse>>> getStructureEvents(
+            @PathVariable String symbol,
+            @RequestParam String timeframe,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to
+    ) {
+        try {
+            List<StructureEventResponse> results =
+                    analysisService.getStructureEvents(symbol, timeframe, from, to);
+            return ResponseEntity.ok(ApiResponse.success(
+                    results.size() + " structure events.", results));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error(e.getMessage()));
