@@ -12,7 +12,7 @@ import os
 import sqlite3
 import threading
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -33,8 +33,7 @@ def _bar_open(timestamp_ms: int, timeframe: str) -> int:
     dt = datetime.fromtimestamp(seconds, tz=timezone.utc)
     if tf == "W1":
         midnight = dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        monday = midnight.replace(day=midnight.day) 
-        return int((midnight - __import__("datetime").timedelta(days=midnight.weekday())).timestamp())
+        return int((midnight - timedelta(days=midnight.weekday())).timestamp())
     if tf == "MN1":
         return int(dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
     raise ValueError(f"Unsupported timeframe for tick spread aggregation: {timeframe}")
