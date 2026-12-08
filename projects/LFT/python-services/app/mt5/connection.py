@@ -387,7 +387,7 @@ class Mt5ConnectionManager:
             raise RuntimeError("MT5 tick data is missing required fields: time, bid, ask.")
 
         start_ms, end_ms = server_from * 1000, server_to * 1000
-        normalized: list[dict[str, int]] = []
+        normalized: list[tuple[int, int]] = []
         missing_quotes = 0
         crossed_quotes = 0
         zero_spreads = 0
@@ -411,9 +411,9 @@ class Mt5ConnectionManager:
             spread = int(((ask - bid) / point).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             if spread == 0:
                 zero_spreads += 1
-            normalized.append({"time_msc": raw_ms, "spread_points": spread})
+            normalized.append((raw_ms, spread))
 
-        normalized.sort(key=lambda row: row["time_msc"])
+        normalized.sort(key=lambda row: row[0])
         return {
             "symbol": symbol,
             "server_from": server_from,
