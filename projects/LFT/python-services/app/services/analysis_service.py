@@ -635,12 +635,12 @@ def _detect_liquidity_zones(
     bars: list[OhlcvBar],
     swings: list[SwingPoint],
     lookback: int,
-    tolerance_fraction: float = 0.10,
+    tolerance_fraction: float = 0.25,
 ) -> list[LiquidityZone]:
     """
     Detect equal-high / equal-low liquidity pools from confirmed swing points.
 
-    Price tolerance is 10% of the median candle range in the analysed window.
+    Price tolerance is 25% of the median candle range in the analysed window.
     Only confirmed pivots are considered, and pivots must be separated by at
     least one full lookback window so a flat multi-candle plateau is not counted
     as several independent touches. This is descriptive analysis only; it does
