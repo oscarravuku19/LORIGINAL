@@ -43,7 +43,7 @@ def aggregate_tick_spreads(
     ticks: list[Any], symbol: str, timeframe: str, point_size: str, digits: int | None,
 ) -> list[dict[str, Any]]:
     """Aggregate valid chronological ticks into one spread-statistics row per bar."""
-    grouped: dict[int, list[int]] = defaultdict(list)
+    grouped: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for tick in ticks:
         if isinstance(tick, dict):
             timestamp = int(tick["time_msc"])
@@ -52,11 +52,12 @@ def aggregate_tick_spreads(
             timestamp, spread = int(tick[0]), int(tick[1])
         if timestamp < 0 or spread < 0:
             raise ValueError("Tick timestamps and spread points must be non-negative.")
-        grouped[_bar_open(timestamp, timeframe)].append(spread)
+        grouped[_bar_open(timestamp, timeframe)].append((timestamp, spread))
 
     rows: list[dict[str, Any]] = []
     for bar_open in sorted(grouped):
-        values = grouped[bar_open]
+        chronological = sorted(grouped[bar_open], key=lambda item: item[0])
+        values = [spread for _, spread in chronological]
         ordered = sorted(values)
         p95 = ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
         rows.append({
@@ -66,6 +67,7 @@ def aggregate_tick_spreads(
             "point_size": point_size,
             "digits": digits,
             "tick_count": len(values),
+            "first_tick_time_msc": chronological[0][0],
             "first_tick_spread_points": values[0],
             "last_tick_spread_points": values[-1],
             "spread_min_points": ordered[0],
@@ -98,6 +100,7 @@ class HistoricalTickSpreadStore:
                     point_size TEXT NOT NULL,
                     digits INTEGER,
                     tick_count INTEGER NOT NULL,
+                    first_tick_time_msc INTEGER,
                     first_tick_spread_points INTEGER NOT NULL,
                     last_tick_spread_points INTEGER NOT NULL,
                     spread_min_points INTEGER NOT NULL,
@@ -111,6 +114,18 @@ class HistoricalTickSpreadStore:
                     PRIMARY KEY (symbol, timeframe, bar_open_raw)
                 )
             """)
+            # Backward-compatible migration for databases created before the
+            # first-tick timestamp was recorded. Existing rows remain NULL until
+            # their source tick window is re-imported.
+            columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(historical_tick_spreads)"
+                ).fetchall()
+            }
+            if "first_tick_time_msc" not in columns:
+                db.execute(
+                    "ALTER TABLE historical_tick_spreads ADD COLUMN first_tick_time_msc INTEGER"
+                )
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tick_spreads_window
                 ON historical_tick_spreads(symbol, timeframe, bar_open_raw)
@@ -128,13 +143,14 @@ class HistoricalTickSpreadStore:
         sql = """
             INSERT INTO historical_tick_spreads (
                 symbol,timeframe,bar_open_raw,point_size,digits,tick_count,
-                first_tick_spread_points,last_tick_spread_points,spread_min_points,
-                spread_median_points,spread_average_points,spread_p95_points,
-                spread_max_points,zero_spread_count,source,imported_at_utc
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                first_tick_time_msc,first_tick_spread_points,last_tick_spread_points,
+                spread_min_points,spread_median_points,spread_average_points,
+                spread_p95_points,spread_max_points,zero_spread_count,source,imported_at_utc
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(symbol,timeframe,bar_open_raw) DO UPDATE SET
                 point_size=excluded.point_size,digits=excluded.digits,
                 tick_count=excluded.tick_count,
+                first_tick_time_msc=excluded.first_tick_time_msc,
                 first_tick_spread_points=excluded.first_tick_spread_points,
                 last_tick_spread_points=excluded.last_tick_spread_points,
                 spread_min_points=excluded.spread_min_points,
@@ -147,8 +163,9 @@ class HistoricalTickSpreadStore:
         """
         values = [(
             row["symbol"], row["timeframe"], row["bar_open_raw"], row["point_size"],
-            row["digits"], row["tick_count"], row["first_tick_spread_points"],
-            row["last_tick_spread_points"], row["spread_min_points"],
+            row["digits"], row["tick_count"], row["first_tick_time_msc"],
+            row["first_tick_spread_points"], row["last_tick_spread_points"],
+            row["spread_min_points"],
             row["spread_median_points"], row["spread_average_points"],
             row["spread_p95_points"], row["spread_max_points"],
             row["zero_spread_count"], row["source"], imported_at,
