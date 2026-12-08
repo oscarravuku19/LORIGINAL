@@ -346,7 +346,7 @@ class Mt5ConnectionManager:
         Read-only; uses only the already-initialized terminal connection.
         """
         from datetime import datetime, timezone
-        from decimal import Decimal
+        from decimal import Decimal, ROUND_HALF_UP
 
         if not MT5_AVAILABLE or not self._initialized:
             raise RuntimeError("Existing MT5 connection is not initialized.")
@@ -408,7 +408,7 @@ class Mt5ConnectionManager:
             if ask < bid:
                 crossed_quotes += 1
                 continue
-            spread = int((ask - bid).divide(point).quantize(Decimal("1"), rounding="ROUND_HALF_UP"))
+            spread = int(((ask - bid) / point).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             if spread == 0:
                 zero_spreads += 1
             normalized.append({"time_msc": raw_ms, "spread_points": spread})
