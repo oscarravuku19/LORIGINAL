@@ -15,7 +15,7 @@ import { TerminalChart, type EngineStatus } from '../market-terminal/TerminalCha
 import { LiveQuoteBar } from '../market-terminal/LiveQuoteBar';
 import { OverlayPanel } from '../market-terminal/OverlayPanel';
 import { DrawingInspector } from '../market-terminal/DrawingInspector';
-import { signalsToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, type Drawing } from '../market-terminal/drawings';
+import { fvgToDrawings, signalsToDrawings, srToDrawings, structureEventsToDrawings, swingsToDrawings, visibleDrawings, type Drawing } from '../market-terminal/drawings';
 import { DataHealthStrip } from '../market-terminal/DataHealthStrip';
 import { useLatestScan, useStrategies } from '../../hooks/ops';
 import { useOverlayVisibility } from '../market-terminal/overlays';
@@ -44,6 +44,8 @@ export default function MarketIntelligencePage() {
 
   const analysis = useTerminalAnalysis(symbol, tf, fromIso);
   const zones = useMemo(() => srToDrawings(analysis.sr, symbol, tf, digits), [analysis.sr, symbol, tf, digits]);
+  const fvgZones = useMemo(() => fvgToDrawings(analysis.fairValueGaps, symbol, tf, digits), [analysis.fairValueGaps, symbol, tf, digits]);
+  const allZones = useMemo(() => [...zones, ...fvgZones], [zones, fvgZones]);
   const markers = useMemo(() => swingsToDrawings(analysis.swings, symbol, tf, digits), [analysis.swings, symbol, tf, digits]);
   const structureMarkers = useMemo(() => structureEventsToDrawings(analysis.structureEvents, symbol, tf, digits), [analysis.structureEvents, symbol, tf, digits]);
   // Strategy signals from the latest scan (in-memory on the backend; 404 = no scan yet, which simply draws nothing).
@@ -52,7 +54,7 @@ export default function MarketIntelligencePage() {
   const latestScan = useLatestScan(strategyId);
   const signals = useMemo(() => signalsToDrawings(latestScan.data, symbol, tf, digits), [latestScan.data, symbol, tf, digits]);
   const allMarkers = useMemo(() => [...markers, ...structureMarkers, ...signals], [markers, structureMarkers, signals]);
-  const visible = useMemo(() => [...visibleDrawings(zones, visibility), ...visibleDrawings(allMarkers, visibility)], [zones, allMarkers, visibility]);
+  const visible = useMemo(() => [...visibleDrawings(allZones, visibility), ...visibleDrawings(allMarkers, visibility)], [allZones, allMarkers, visibility]);
 
   const stream = useTickStream(symbol);
   const snapshot = useMt5Snapshot(symbol, tf, bars.length > 0);
@@ -77,6 +79,7 @@ export default function MarketIntelligencePage() {
     swings: markers.length,
     bos: structureMarkers.filter((d) => d.overlay === 'bos').length,
     choch: structureMarkers.filter((d) => d.overlay === 'choch').length,
+    fvg: fvgZones.length,
     support: zones.filter((z) => z.overlay === 'support').length,
     resistance: zones.filter((z) => z.overlay === 'resistance').length,
     rsi: analysis.panels.rsi.length,
@@ -181,7 +184,7 @@ export default function MarketIntelligencePage() {
               digits={digits}
               lines={analysis.lines}
               panels={analysis.panels}
-              zones={zones}
+              zones={allZones}
               markers={allMarkers}
               visibility={visibility}
               selectedId={selected?.id ?? null}
