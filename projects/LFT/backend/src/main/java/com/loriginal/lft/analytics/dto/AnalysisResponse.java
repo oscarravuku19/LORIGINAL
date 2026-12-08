@@ -13,5 +13,6 @@ public record AnalysisResponse(
         int srLevelsPersisted,
         int structureEventsPersisted,
         int fvgZonesPersisted,
+        int liquidityZonesPersisted,
         List<String> warnings
 ) {}

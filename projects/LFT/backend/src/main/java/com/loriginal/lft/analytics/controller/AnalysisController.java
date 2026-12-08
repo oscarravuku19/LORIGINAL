@@ -2,6 +2,7 @@ package com.loriginal.lft.analytics.controller;
 
 import com.loriginal.lft.analytics.dto.AnalysisRequest;
 import com.loriginal.lft.analytics.dto.FairValueGapResponse;
+import com.loriginal.lft.analytics.dto.LiquidityZoneResponse;
 import com.loriginal.lft.analytics.dto.AnalysisResponse;
 import com.loriginal.lft.analytics.dto.IndicatorResultResponse;
 import com.loriginal.lft.analytics.dto.MarketClassificationResponse;
@@ -182,6 +183,28 @@ public class AnalysisController {
                     analysisService.getFairValueGaps(symbol, timeframe, from, to);
             return ResponseEntity.ok(ApiResponse.success(
                     results.size() + " Fair Value Gaps.", results));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Query persisted equal-high and equal-low liquidity pools.
+     * Example: GET /api/v1/analysis/EURUSD/liquidity-zones?timeframe=H1
+     */
+    @GetMapping("/{symbol}/liquidity-zones")
+    public ResponseEntity<ApiResponse<List<LiquidityZoneResponse>>> getLiquidityZones(
+            @PathVariable String symbol,
+            @RequestParam String timeframe,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to
+    ) {
+        try {
+            List<LiquidityZoneResponse> results =
+                    analysisService.getLiquidityZones(symbol, timeframe, from, to);
+            return ResponseEntity.ok(ApiResponse.success(
+                    results.size() + " liquidity zones.", results));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error(e.getMessage()));

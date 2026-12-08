@@ -2,6 +2,9 @@ package com.loriginal.lft.analytics.service;
 
 import com.loriginal.lft.analytics.dto.AnalysisRequest;
 import com.loriginal.lft.analytics.dto.FairValueGapResponse;
+import com.loriginal.lft.analytics.dto.LiquidityZoneResponse;
+import com.loriginal.lft.analytics.entity.LiquidityZone;
+import com.loriginal.lft.analytics.repository.LiquidityZoneRepository;
 import com.loriginal.lft.analytics.entity.FairValueGap;
 import com.loriginal.lft.analytics.repository.FairValueGapRepository;
 import com.loriginal.lft.analytics.dto.AnalysisResponse;
@@ -75,6 +78,7 @@ public class AnalysisService {
     private final SupportResistanceLevelRepository srRepository;
     private final StructureEventRepository structureEventRepository;
     private final FairValueGapRepository fairValueGapRepository;
+    private final LiquidityZoneRepository liquidityZoneRepository;
     private final AnalyticsClient                analyticsClient;
 
     public AnalysisService(
@@ -86,6 +90,7 @@ public class AnalysisService {
             SupportResistanceLevelRepository srRepository,
             StructureEventRepository structureEventRepository,
             FairValueGapRepository fairValueGapRepository,
+            LiquidityZoneRepository liquidityZoneRepository,
             AnalyticsClient analyticsClient
     ) {
         this.instrumentRepository    = instrumentRepository;
@@ -96,6 +101,7 @@ public class AnalysisService {
         this.srRepository            = srRepository;
         this.structureEventRepository = structureEventRepository;
         this.fairValueGapRepository = fairValueGapRepository;
+        this.liquidityZoneRepository = liquidityZoneRepository;
         this.analyticsClient         = analyticsClient;
     }
 
@@ -188,6 +194,7 @@ public class AnalysisService {
         int srLevels        = persistSrLevels(instrument, request.timeframe().toUpperCase(), pythonResult);
         int structureEvents = persistStructureEvents(instrument, request.timeframe().toUpperCase(), pythonResult);
         int fvgZones = persistFairValueGaps(instrument, request.timeframe().toUpperCase(), pythonResult);
+        int liquidityZones = persistLiquidityZones(instrument, request.timeframe().toUpperCase(), pythonResult);
 
         log.info("Analysis persisted for {} {}: {} indicators, {} classifications, {} swings, {} SR levels, {} structure events",
                 instrument.getSymbol(), request.timeframe(),
@@ -197,7 +204,7 @@ public class AnalysisService {
                 instrument.getSymbol(),
                 request.timeframe().toUpperCase(),
                 pythonResult.barsAnalysed(),
-                indicators, classifications, swings, srLevels, structureEvents, fvgZones,
+                indicators, classifications, swings, srLevels, structureEvents, fvgZones, liquidityZones,
                 pythonResult.insufficientDataWarnings() != null
                         ? pythonResult.insufficientDataWarnings()
                         : List.of()
@@ -280,6 +287,20 @@ public class AnalysisService {
         return fairValueGapRepository.findByRange(
                 instrument.getId(), timeframe.toUpperCase(), effectiveFrom, effectiveTo)
                 .stream().map(FairValueGapResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<LiquidityZoneResponse> getLiquidityZones(
+            String symbol, String timeframe, Instant from, Instant to) {
+        Instrument instrument = requireInstrument(symbol);
+        Instant effectiveFrom = from != null ? from : Instant.EPOCH;
+        Instant effectiveTo = to != null ? to : Instant.now();
+        if (effectiveTo.isBefore(effectiveFrom)) {
+            throw new IllegalArgumentException("to must be on or after from.");
+        }
+        return liquidityZoneRepository.findByRange(
+                instrument.getId(), timeframe.toUpperCase(), effectiveFrom, effectiveTo)
+                .stream().map(LiquidityZoneResponse::from).toList();
     }
 
     @Transactional(readOnly = true)
@@ -482,6 +503,41 @@ public class AnalysisService {
             case "FILLED" -> 2;
             default -> -1;
         };
+    }
+
+    private int persistLiquidityZones(Instrument instrument, String timeframe,
+                                      PythonAnalysisResponse result) {
+        if (result.liquidityZones() == null || result.liquidityZones().isEmpty()) return 0;
+        int saved = 0;
+        for (var zone : result.liquidityZones()) {
+            if (zone == null || zone.zoneType() == null || zone.levelPrice() == null
+                    || zone.zoneLow() == null || zone.zoneHigh() == null || zone.tolerance() == null
+                    || zone.touchCount() < 2 || zone.firstSeenAt() == null || zone.lastSeenAt() == null
+                    || zone.zoneHigh().compareTo(zone.zoneLow()) <= 0) {
+                log.warn("Skipping incomplete liquidity zone for {} {}", instrument.getSymbol(), timeframe);
+                continue;
+            }
+            var existing = liquidityZoneRepository.findByInstrument_IdAndTimeframeAndZoneTypeAndFirstSeenAt(
+                    instrument.getId(), timeframe, zone.zoneType(), zone.firstSeenAt());
+            LiquidityZone entity = existing.orElseGet(LiquidityZone::new);
+            if (existing.isEmpty()) {
+                entity.setId(UUID.randomUUID());
+                entity.setInstrument(instrument);
+                entity.setTimeframe(timeframe);
+                entity.setZoneType(zone.zoneType());
+                entity.setFirstSeenAt(zone.firstSeenAt());
+                entity.setComputedAt(Instant.now());
+            }
+            entity.setLevelPrice(zone.levelPrice());
+            entity.setZoneLow(zone.zoneLow());
+            entity.setZoneHigh(zone.zoneHigh());
+            entity.setTolerance(zone.tolerance());
+            entity.setTouchCount(zone.touchCount());
+            entity.setLastSeenAt(zone.lastSeenAt());
+            liquidityZoneRepository.save(entity);
+            saved++;
+        }
+        return saved;
     }
 
     private int persistSrLevels(Instrument instrument, String timeframe,
