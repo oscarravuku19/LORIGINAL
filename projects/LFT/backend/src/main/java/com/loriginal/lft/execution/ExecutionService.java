@@ -110,6 +110,12 @@ public class ExecutionService {
         if (!props.allowedAccounts().contains(key)) {
             throw new ExecutionRefusedException("Account " + key + " is not in lft.execution.allowed-accounts.");
         }
+        if (!acc.tradeAllowed()) {
+            throw new ExecutionRefusedException("MT5 account trade_allowed is false.");
+        }
+        if (!acc.tradeExpert()) {
+            throw new ExecutionRefusedException("MT5 account trade_expert is false.");
+        }
         PreExecutionRisk pre = lifecycle.preExecutionRisk(candidateId);
         RiskDecision d = pre.decision();
         if (!d.approved()) {
@@ -252,6 +258,7 @@ public class ExecutionService {
         if (!accountKey.equals(nowKey)) problems.add("account changed from " + accountKey + " to " + nowKey);
         if (!"DEMO".equals(acc.tradeMode())) problems.add("account trade_mode is now " + acc.tradeMode());
         if (!acc.tradeAllowed()) problems.add("account trade_allowed=false");
+        if (!acc.tradeExpert()) problems.add("account trade_expert=false");
         if (!problems.isEmpty()) {
             throw new ExecutionRefusedException("Authorization refused: " + String.join("; ", problems));
         }
@@ -366,7 +373,10 @@ public class ExecutionService {
             BrokerAccount a = broker.account();
             m.put("account", a.login() + "@" + a.server());
             m.put("accountTradeMode", a.tradeMode());
-            m.put("accountAllowed", "DEMO".equals(a.tradeMode()) && props.allowedAccounts().contains(a.login() + "@" + a.server()));
+            m.put("accountTradeAllowed", a.tradeAllowed());
+            m.put("accountTradeExpert", a.tradeExpert());
+            m.put("accountAllowed", "DEMO".equals(a.tradeMode()) && a.tradeAllowed() && a.tradeExpert()
+                    && props.allowedAccounts().contains(a.login() + "@" + a.server()));
         } catch (RuntimeException e) {
             m.put("account", null);
             m.put("accountError", e.getMessage());
