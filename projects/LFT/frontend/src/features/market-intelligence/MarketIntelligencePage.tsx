@@ -187,10 +187,10 @@ export default function MarketIntelligencePage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700/70 px-3 py-1.5 text-[11px] text-ink-400">
             <span>
               <span className="num font-semibold text-ink-100">{symbol}</span> · {tf} · history:{' '}
-              {source === 'stored' ? 'LFT database (stored)' : 'MT5 terminal (display only, not stored)'} · {bars.length} bars
+              {source === 'stored' ? 'LFT database (UTC-normalized)' : 'MT5 terminal (display only, not stored)'} · {bars.length} bars
               {history.data && history.data.rejected > 0 && <span className="text-warn-400"> · {history.data.rejected} rows rejected by validation</span>}
             </span>
-            <span>Time axis: broker server time (EET/EEST), not UTC</span>
+            <span>Time axis: {source === 'stored' ? 'UTC (normalized on ingestion)' : 'MT5 server wall-clock (unconverted)'}</span>
           </div>
           {history.isPending && history.fetchStatus !== 'idle' ? (
             <Loading label="Loading historical candles…" className="px-4" />
@@ -265,9 +265,10 @@ export default function MarketIntelligencePage() {
       </div>
 
       <Notice tone="warn" title="Timestamp sign-off pending (Phase 0)" className="mt-3">
-        Prices, ticks and candles are shown in broker server time and are not converted to UTC. Forming candles are built in memory
-        from MT5 bars and valid ticks, are never stored, and are disabled if MT5's bar boundaries do not match. No candles are
-        ingested or persisted from this screen.
+        Stored candles use UTC timestamps after broker-specific ingestion conversion. MT5-direct history and live ticks retain the
+        terminal's raw server wall-clock values and are not converted in this view. Forming candles are built in memory from MT5
+        bars and valid ticks, are never stored, and are disabled if MT5's bar boundaries do not match. No candles are ingested
+        or persisted from this screen.
       </Notice>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -294,7 +295,7 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
 function ClassificationTable({ rows, isPending, error }: { rows?: MarketClassificationResponse[]; isPending: boolean; error: unknown }) {
   const data = [...(rows ?? [])].reverse().slice(0, 15);
   return (
-    <Card id="cls" title="Trend classifications" subtitle="Most recent first · candle times are broker server time">
+    <Card id="cls" title="Trend classifications" subtitle="Most recent first · candle times are UTC">
       {isPending ? (
         <Loading />
       ) : error ? (
