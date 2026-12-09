@@ -3,6 +3,7 @@ import type {
   ActuatorHealth,
   ApiEnvelope,
   BackfillJobResponse,
+  BrokerInstrumentResponse,
   CandleResponse,
   IndicatorResultResponse,
   InstrumentResponse,
@@ -45,11 +46,22 @@ export async function getInstruments(): Promise<InstrumentResponse[]> {
   return unwrap(await api.get<ApiEnvelope<InstrumentResponse[]>>('/api/v1/market/instruments')) ?? [];
 }
 
-export async function getCandles(symbol: string, timeframe: string, limit = 300): Promise<CandleResponse[]> {
+export async function getBrokerMappings(symbol: string): Promise<BrokerInstrumentResponse[]> {
+  return unwrap(await api.get<ApiEnvelope<BrokerInstrumentResponse[]>>(
+    `/api/v1/market/instruments/${enc(symbol)}/mappings`,
+  )) ?? [];
+}
+
+export async function getCandles(
+  symbol: string,
+  timeframe: string,
+  limit = 300,
+  broker?: { brokerName: string; brokerSymbol: string } | null,
+): Promise<CandleResponse[]> {
   return (
     unwrap(
       await api.get<ApiEnvelope<CandleResponse[]>>(`/api/v1/market/candles/${enc(symbol)}`, {
-        params: { timeframe, limit },
+        params: { timeframe, limit, ...(broker ?? {}) },
       }),
     ) ?? []
   );
