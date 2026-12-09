@@ -250,7 +250,7 @@ class CandleServiceIngestTest {
     @Test
     void legacySeriesIsNeverWrittenAndPythonIsNotCalled() {
         CandleService s = service("2026-12-07T10:00:00Z");
-        when(candles.existsByInstrumentIdAndTimeframeAndTimeStatus(bi.getInstrument().getId(), "H1",
+        when(candles.existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(bi.getId(), "H1",
                 TimeStatus.LEGACY_SERVER_WALL)).thenReturn(true);
 
         assertThatThrownBy(() -> s.ingestCandles(BROKER, SYMBOL, "H1", null, null, 500))
