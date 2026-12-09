@@ -64,7 +64,7 @@ class CandleService:
             return []
 
         if not self._connection.ensure_connected():
-            logger.warning("MT5 not connected — cannot fetch candles for %s %s.", broker_symbol, timeframe)
+            logger.warning("MT5 not connected — cannot fetch candles for %s %s.", symbol, timeframe)
             return []
 
         tf = get_mt5_timeframe(timeframe)
@@ -72,10 +72,11 @@ class CandleService:
         # Resolve canonical instruments (for example EURUSD) to the exact broker
         # symbol (for example EURUSDm) before every MT5 data operation.
         try:
-            broker_symbol = self._connection.resolve_symbol(symbol)
+            resolver = getattr(self._connection, "resolve_symbol", None)
+            broker_symbol = resolver(symbol) if callable(resolver) else symbol
             if not mt5.symbol_select(broker_symbol, True):
                 logger.warning("symbol_select('%s') failed: %s", broker_symbol, mt5.last_error())
-        except RuntimeError as exc:
+        except (RuntimeError, ValueError) as exc:
             logger.warning("Could not resolve MT5 symbol %s: %s", symbol, exc)
             return []
 
@@ -182,7 +183,8 @@ class CandleService:
 
         # Resolve canonical symbol names to the broker's exact terminal symbol.
         try:
-            broker_symbol = self._connection.resolve_symbol(symbol)
+            resolver = getattr(self._connection, "resolve_symbol", None)
+            broker_symbol = resolver(symbol) if callable(resolver) else symbol
             mt5.symbol_select(broker_symbol, True)
         except (RuntimeError, ValueError) as exc:
             logger.warning("Could not resolve MT5 tick symbol %s: %s", symbol, exc)
