@@ -120,6 +120,39 @@ class Mt5ConnectionManager:
             self._initialized = False
             return self.initialize()
 
+    def resolve_symbol(self, requested_symbol: str) -> str:
+        """Resolve a canonical symbol to one unambiguous symbol in the connected broker terminal."""
+        if not MT5_AVAILABLE or not self._initialized:
+            raise RuntimeError("Existing MT5 connection is not initialized.")
+        requested = requested_symbol.strip()
+        if not requested or len(requested) > 32:
+            raise ValueError("Invalid symbol.")
+        exact = mt5.symbol_info(requested)
+        if exact is not None:
+            return requested
+        available = mt5.symbols_get()
+        if available is None:
+            raise RuntimeError(f"MT5 could not enumerate symbols (last_error={mt5.last_error()!r}).")
+        prefix = requested.casefold()
+        candidates = []
+        for item in available:
+            name = str(getattr(item, "name", ""))
+            suffix = name[len(requested):] if name.casefold().startswith(prefix) else ""
+            if not suffix or len(suffix) > 5:
+                continue
+            # Do not confuse a six-letter FX pair with a longer currency cross
+            # (EURUSDJPY must never be treated as EURUSD + broker suffix).
+            if len(requested) == 6 and suffix.isalpha() and len(suffix) == 3:
+                continue
+            candidates.append(name)
+        if len(candidates) == 1:
+            return candidates[0]
+        if not candidates:
+            raise RuntimeError(f"MT5 symbol {requested!r} was not found; no broker alias matched.")
+        raise RuntimeError(
+            f"MT5 symbol {requested!r} is ambiguous; matching broker symbols: {sorted(candidates)}."
+        )
+
     # ── Status ────────────────────────────────────────────────────────────────
 
 
@@ -180,12 +213,13 @@ class Mt5ConnectionManager:
         from app.mt5.timeframes import get_mt5_timeframe
         try:
             tf = get_mt5_timeframe(timeframe)
-            if not mt5.symbol_select(symbol, True):
+            broker_symbol = self.resolve_symbol(symbol)
+            if not mt5.symbol_select(broker_symbol, True):
                 error = mt5.last_error()
                 raise RuntimeError(
-                    f"MT5 could not select symbol {symbol!r} (last_error={error!r})."
+                    f"MT5 could not select symbol {broker_symbol!r} (last_error={error!r})."
                 )
-            rates = mt5.copy_rates_range(symbol, tf, server_from, server_to - 1)
+            rates = mt5.copy_rates_range(broker_symbol, tf, server_from, server_to - 1)
         except ValueError:
             raise
         except RuntimeError:
@@ -211,7 +245,8 @@ class Mt5ConnectionManager:
         return {
             "source": "MT5.copy_rates_range",
             "read_only": True,
-            "symbol": symbol,
+            "symbol": broker_symbol,
+            "requested_symbol": symbol,
             "timeframe": timeframe.upper(),
             "server_from": server_from,
             "server_to_exclusive": server_to,
