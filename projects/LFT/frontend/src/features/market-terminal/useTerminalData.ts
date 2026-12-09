@@ -19,12 +19,22 @@ const MT5_HISTORY_LIMIT = 500;
  * Historical candles for the chart. Loaded once per symbol/timeframe/source and NOT polled:
  * the chart advances incrementally from MT5 snapshots and ticks, never by reloading history.
  */
-export function useHistory(symbol: string, tf: TerminalTimeframe, source: HistorySource) {
+export interface BrokerHistorySource {
+  brokerName: string;
+  brokerSymbol: string;
+}
+
+export function useHistory(
+  symbol: string,
+  tf: TerminalTimeframe,
+  source: HistorySource,
+  broker?: BrokerHistorySource | null,
+) {
   return useQuery<BarConversion>({
-    queryKey: ['terminal', 'history', source, symbol, tf],
+    queryKey: ['terminal', 'history', source, symbol, tf, broker?.brokerName ?? null, broker?.brokerSymbol ?? null],
     queryFn: async () =>
       source === 'stored'
-        ? fromStored(await getCandles(symbol, tf, STORED_HISTORY_LIMIT), tf)
+        ? fromStored(await getCandles(symbol, tf, STORED_HISTORY_LIMIT, broker), tf)
         : fromMt5(await getMt5Candles(symbol, tf, MT5_HISTORY_LIMIT), tf),
     enabled: !!symbol && (source === 'stored' || pythonEnabled),
     staleTime: Infinity,
