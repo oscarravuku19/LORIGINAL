@@ -37,6 +37,10 @@ export default function MarketIntelligencePage() {
 
   const symbol = picked ?? instruments.data?.find((i) => i.symbol === 'EURUSD')?.symbol ?? instruments.data?.[0]?.symbol ?? '';
   const brokerMappings = useBrokerMappings(symbol);
+  const activeBrokerMappings = (brokerMappings.data ?? []).filter((m) => m.active);
+  // Persisted analysis is instrument-wide, not broker-scoped. Hide it unless the stored
+  // history has a single known source; MT5-direct history is not guaranteed to match it.
+  const analysisSourceSafe = source === 'stored' && !brokerMappings.isPending && activeBrokerMappings.length <= 1;
   const selectedBroker = brokerMappings.data?.find(
     (m) => `${m.brokerName}::${m.brokerSymbol}` === selectedBrokerKey,
   ) ?? null;
@@ -65,7 +69,7 @@ export default function MarketIntelligencePage() {
   const stream = useTickStream(symbol);
   const snapshot = useMt5Snapshot(symbol, tf, bars.length > 0);
   const cls = useClassifications(symbol, tf, 50);
-  const latestCls = cls.data?.[cls.data.length - 1];
+  const latestCls = analysisSourceSafe ? cls.data?.[cls.data.length - 1] : undefined;
 
   const seriesKey = `${source}|${symbol}|${tf}|${selectedBrokerKey}`;
   const onEngineStatus = useCallback((s: EngineStatus) => setEngine({ ...s }), []);
@@ -79,21 +83,21 @@ export default function MarketIntelligencePage() {
   const grouped = CATEGORY_ORDER.map((c) => ({ c, items: (instruments.data ?? []).filter((i) => i.category === c).sort((a, b) => a.symbol.localeCompare(b.symbol)) })).filter((g) => g.items.length);
 
   const counts = {
-    signals: signals.length,
-    ema20: analysis.lines.ema20.length,
-    ema50: analysis.lines.ema50.length,
-    ema200: analysis.lines.ema200.length,
-    swings: markers.length,
-    bos: structureMarkers.filter((d) => d.overlay === 'bos').length,
-    choch: structureMarkers.filter((d) => d.overlay === 'choch').length,
-    fvg: fvgZones.length,
-    liquidity: liquidityZones.length,
-    support: zones.filter((z) => z.overlay === 'support').length,
-    resistance: zones.filter((z) => z.overlay === 'resistance').length,
-    rsi: analysis.panels.rsi.length,
-    adx: analysis.panels.adx.length,
-    di: analysis.panels.diPlus.length,
-    atr: analysis.panels.atr.length,
+    signals: analysisSourceSafe ? signals.length : 0,
+    ema20: analysisSourceSafe ? analysis.lines.ema20.length : 0,
+    ema50: analysisSourceSafe ? analysis.lines.ema50.length : 0,
+    ema200: analysisSourceSafe ? analysis.lines.ema200.length : 0,
+    swings: analysisSourceSafe ? markers.length : 0,
+    bos: analysisSourceSafe ? structureMarkers.filter((d) => d.overlay === 'bos').length : 0,
+    choch: analysisSourceSafe ? structureMarkers.filter((d) => d.overlay === 'choch').length : 0,
+    fvg: analysisSourceSafe ? fvgZones.length : 0,
+    liquidity: analysisSourceSafe ? liquidityZones.length : 0,
+    support: analysisSourceSafe ? zones.filter((z) => z.overlay === 'support').length : 0,
+    resistance: analysisSourceSafe ? zones.filter((z) => z.overlay === 'resistance').length : 0,
+    rsi: analysisSourceSafe ? analysis.panels.rsi.length : 0,
+    adx: analysisSourceSafe ? analysis.panels.adx.length : 0,
+    di: analysisSourceSafe ? analysis.panels.diPlus.length : 0,
+    atr: analysisSourceSafe ? analysis.panels.atr.length : 0,
   };
   const hasAnalysis = Object.values(counts).some((n) => n > 0);
 
@@ -168,6 +172,14 @@ export default function MarketIntelligencePage() {
 
       {symbol && <DataHealthStrip symbol={symbol} timeframe={tf} />}
 
+      {!analysisSourceSafe && (
+        <Notice tone="warn" title="Analysis overlays hidden" className="mt-3">
+          Stored indicators, classifications and strategy signals are instrument-wide rather than broker-specific.
+          They are hidden for MT5-direct history or when multiple active broker sources exist, to avoid displaying
+          analysis calculated from a different price feed. Price candles remain available.
+        </Notice>
+      )}
+
       <LiveQuoteBar symbol={symbol} timeframe={tf} stream={stream} engine={engine} mt5Connected={market.data?.mt5Connected} digits={mt5Digits} />
 
       <div className="mt-3 grid grid-cols-1 gap-3 2xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -210,10 +222,10 @@ export default function MarketIntelligencePage() {
               timeframe={tf}
               history={bars}
               digits={digits}
-              lines={analysis.lines}
-              panels={analysis.panels}
-              zones={allZones}
-              markers={allMarkers}
+              lines={analysisSourceSafe ? analysis.lines : { ema20: [], ema50: [], ema200: [] }}
+              panels={analysisSourceSafe ? analysis.panels : { rsi: [], adx: [], diPlus: [], diMinus: [], atr: [] }}
+              zones={analysisSourceSafe ? allZones : []}
+              markers={analysisSourceSafe ? allMarkers : []}
               visibility={visibility}
               selectedId={selected?.id ?? null}
               stream={stream}
