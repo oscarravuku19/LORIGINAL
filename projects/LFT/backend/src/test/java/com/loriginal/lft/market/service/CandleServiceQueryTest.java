@@ -121,7 +121,7 @@ class CandleServiceQueryTest {
     @Test
     void aMixedResultIsNeverReturned() {
         legacy(false);
-        when(candles.findLatestByInstrumentAndTimeframe(eq(inst.getId()), eq("H1"), any())).thenReturn(new ArrayList<>(List.of(
+        when(candles.findLatestByBrokerInstrumentAndTimeframe(eq(brokerInstrument.getId()), eq("H1"), any())).thenReturn(new ArrayList<>(List.of(
                 candle("2026-12-07T06:00:00Z", 1_796_630_400L, TimeStatus.UTC_CONVERTED),
                 candle("2026-12-04T23:00:00Z", 1_796_425_200L, TimeStatus.LEGACY_SERVER_WALL))));
 
