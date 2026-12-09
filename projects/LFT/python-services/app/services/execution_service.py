@@ -175,6 +175,10 @@ class ExecutionService:
             key = f"{login}@{server}"
             if key.casefold() not in {a.casefold() for a in _allowed_accounts()}:
                 reasons.append(f"Account {key} is not in LFT_EXECUTION_ALLOWED_ACCOUNTS.")
+            if acct.trade_allowed is not True:
+                reasons.append("MT5 account trade_allowed is not true.")
+            if acct.trade_expert is not True:
+                reasons.append("MT5 account trade_expert is not true.")
             if mode != "DEMO":
                 reasons.append(f"Account trade_mode is {mode}; only DEMO is permitted.")
         except Mt5Unavailable:
