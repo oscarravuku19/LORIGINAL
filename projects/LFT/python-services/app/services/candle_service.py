@@ -180,17 +180,19 @@ class CandleService:
         if not MT5_AVAILABLE or not self._connection.ensure_connected():
             return None
 
-        # Ensure symbol is selected before requesting tick data.
+        # Resolve canonical symbol names to the broker's exact terminal symbol.
         try:
-            mt5.symbol_select(symbol, True)
-        except Exception:
-            pass
+            broker_symbol = self._connection.resolve_symbol(symbol)
+            mt5.symbol_select(broker_symbol, True)
+        except (RuntimeError, ValueError) as exc:
+            logger.warning("Could not resolve MT5 tick symbol %s: %s", symbol, exc)
+            return None
 
         try:
-            tick = mt5.symbol_info_tick(symbol)
+            tick = mt5.symbol_info_tick(broker_symbol)
             if tick is None:
                 err = mt5.last_error()
-                logger.warning("No tick data for %s. last_error: %s", symbol, err)
+                logger.warning("No tick data for %s. last_error: %s", broker_symbol, err)
                 return None
 
             digits = symbol_digits(broker_symbol)
@@ -210,7 +212,7 @@ class CandleService:
                 digits=digits,
             )
         except Exception as exc:
-            logger.error("Error fetching tick for %s: %s", symbol, exc)
+            logger.error("Error fetching tick for %s: %s", broker_symbol, exc)
             return None
 
 
@@ -283,7 +285,7 @@ def _resolve_window(
 
 def _current_bar_time(symbol: str, tf: int) -> int | None:
     """Raw open time of MT5's current bar for this timeframe, or None if unavailable."""
-    r = mt5.copy_rates_from_pos(broker_symbol, tf, 0, 1)
+    r = mt5.copy_rates_from_pos(symbol, tf, 0, 1)
     return int(r[-1]["time"]) if r is not None and len(r) else None
 
 
@@ -301,7 +303,7 @@ def _forward_rates(symbol: str, tf: int, tfl: str, start: int, cap: int | None, 
         hi = start + window - 1
         if cap is not None:
             hi = min(hi, cap)
-        rates = mt5.copy_rates_range(broker_symbol, tf, start, hi)
+        rates = mt5.copy_rates_range(symbol, tf, start, hi)
         if rates is None:
             return None
         if len(rates) >= limit or (cap is not None and hi >= cap) or window >= max_window:
