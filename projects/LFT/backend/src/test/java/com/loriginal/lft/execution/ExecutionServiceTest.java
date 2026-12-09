@@ -76,8 +76,12 @@ class ExecutionServiceTest {
     }
 
     private static BrokerAccount account(String mode) {
+        return account(mode, true, true);
+    }
+
+    private static BrokerAccount account(String mode, boolean tradeAllowed, boolean tradeExpert) {
         return new BrokerAccount(116728040L, "MetaQuotes-Demo", "MetaQuotes", "USD", new BigDecimal("100000"), new BigDecimal("100000"),
-                BigDecimal.ZERO, new BigDecimal("100000"), null, 100, mode, true, true);
+                BigDecimal.ZERO, new BigDecimal("100000"), null, 100, mode, tradeAllowed, tradeExpert);
     }
 
     /** Live EURUSD quote (tick 0.00001, stops level 0). */
@@ -164,6 +168,24 @@ class ExecutionServiceTest {
         when(broker.account()).thenReturn(account("DEMO"));
         assertThatThrownBy(() -> service(true, "t0ken", List.of("1@Other-Server")).execute(candidate.id(), "op"))
                 .hasMessageContaining("allowed-accounts");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void accountTradingPermissionsMustBeExplicitlyEnabled() {
+        when(broker.account()).thenReturn(account("DEMO", false, true));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("trade_allowed");
+        when(broker.account()).thenReturn(account("DEMO", true, false));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("trade_expert");
+        verifyNoInteractions(client);
+        verify(lifecycle, never()).preExecutionRisk(any());
+    }
+
+    @Test
+    void accountTradingPermissionsAreRecheckedAtAuthorization() {
+        when(broker.account()).thenReturn(account("DEMO"), account("DEMO", true, false));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Authorization refused").hasMessageContaining("trade_expert");
         verifyNoInteractions(client);
     }
 
