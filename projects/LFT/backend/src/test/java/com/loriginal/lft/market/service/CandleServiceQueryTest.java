@@ -2,6 +2,7 @@ package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.CandleResponse;
 import com.loriginal.lft.market.entity.Candle;
+import com.loriginal.lft.market.entity.BrokerInstrument;
 import com.loriginal.lft.market.entity.Instrument;
 import com.loriginal.lft.market.entity.TimeStatus;
 import com.loriginal.lft.market.repository.BrokerInstrumentRepository;
@@ -34,6 +35,8 @@ class CandleServiceQueryTest {
     private CandleRepository candles;
     private CandleService service;
     private Instrument inst;
+    private BrokerInstrument brokerInstrument;
+    private BrokerInstrumentRepository brokerInstruments;
 
     @BeforeEach
     void setUp() {
@@ -42,9 +45,18 @@ class CandleServiceQueryTest {
         inst = new Instrument();
         inst.setId(UUID.randomUUID());
         inst.setSymbol("EURUSD");
+
         when(instruments.findBySymbol("EURUSD")).thenReturn(Optional.of(inst));
+        brokerInstrument = new BrokerInstrument();
+        brokerInstrument.setId(UUID.randomUUID());
+        brokerInstrument.setInstrument(inst);
+        brokerInstrument.setBrokerName("MyBroker");
+        brokerInstrument.setBrokerSymbol("EURUSD");
+        brokerInstruments = mock(BrokerInstrumentRepository.class);
+        when(brokerInstruments.findByInstrumentIdAndActiveTrue(inst.getId()))
+                .thenReturn(List.of(brokerInstrument));
         Clock clock = Clock.fixed(Instant.parse("2026-12-07T10:00:00Z"), ZoneOffset.UTC);
-        service = new CandleService(candles, instruments, mock(BrokerInstrumentRepository.class),
+        service = new CandleService(candles, instruments, brokerInstruments,
                 mock(MarketDataSyncRepository.class), mock(MarketDataClient.class),
                 new CandleValidationService(clock), BrokerTimeConverter.metaQuotesDemo(), clock);
     }
@@ -66,14 +78,14 @@ class CandleServiceQueryTest {
     }
 
     private void legacy(boolean present) {
-        when(candles.existsByInstrumentIdAndTimeframeAndTimeStatus(inst.getId(), "H1", TimeStatus.LEGACY_SERVER_WALL))
+        when(candles.existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(brokerInstrument.getId(), "H1", TimeStatus.LEGACY_SERVER_WALL))
                 .thenReturn(present);
     }
 
     @Test
     void latestCandlesOfALegacySeriesAreStillReturnedAndFlagged() {
         legacy(true);
-        when(candles.findLatestByInstrumentAndTimeframe(eq(inst.getId()), eq("H1"), any()))
+        when(candles.findLatestByBrokerInstrumentAndTimeframe(eq(brokerInstrument.getId()), eq("H1"), any()))
                 .thenReturn(new ArrayList<>(List.of(candle("2026-12-04T23:00:00Z", 1_796_425_200L, TimeStatus.LEGACY_SERVER_WALL))));
 
         List<CandleResponse> r = service.getCandles("EURUSD", "H1", null, null, 500);
@@ -99,7 +111,7 @@ class CandleServiceQueryTest {
         legacy(false);
         Instant from = Instant.parse("2026-12-07T06:00:00Z");
         Instant to = Instant.parse("2026-12-07T08:00:00Z");
-        when(candles.findByInstrumentTimeframeAndRange(eq(inst.getId()), eq("H1"), eq(from), eq(to), any()))
+        when(candles.findByBrokerInstrumentTimeframeAndRange(eq(brokerInstrument.getId()), eq("H1"), eq(from), eq(to), any()))
                 .thenReturn(List.of(candle("2026-12-07T06:00:00Z", 1_796_630_400L, TimeStatus.UTC_CONVERTED)));
 
         assertThat(service.getCandles("EURUSD", "H1", from, to, 500)).singleElement()
