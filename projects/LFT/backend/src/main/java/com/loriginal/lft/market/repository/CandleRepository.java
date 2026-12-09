@@ -67,6 +67,60 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
 
     long countByBrokerInstrumentIdAndTimeframe(UUID brokerInstrumentId, String timeframe);
 
+    /**
+     * Compatibility reads for instrument-wide analysis. These deliberately
+     * return data only when exactly one broker series exists for the
+     * instrument/timeframe; analysis must never silently combine broker feeds.
+     */
+    @Query("""
+            SELECT CASE WHEN COUNT(c) > 0 THEN true ELSE false END FROM Candle c
+            WHERE c.instrument.id = :instrumentId
+              AND c.timeframe = :timeframe
+              AND c.timeStatus = :timeStatus
+              AND (SELECT COUNT(DISTINCT c2.brokerInstrument.id) FROM Candle c2
+                   WHERE c2.instrument.id = :instrumentId
+                     AND c2.timeframe = :timeframe) = 1
+            """)
+    boolean existsByInstrumentIdAndTimeframeAndTimeStatus(
+            @Param("instrumentId") UUID instrumentId,
+            @Param("timeframe") String timeframe,
+            @Param("timeStatus") TimeStatus timeStatus);
+
+    @Query("""
+            SELECT c FROM Candle c
+            JOIN FETCH c.instrument
+            WHERE c.instrument.id = :instrumentId
+              AND c.timeframe = :timeframe
+              AND c.openTime >= :from
+              AND c.openTime <= :to
+              AND (SELECT COUNT(DISTINCT c2.brokerInstrument.id) FROM Candle c2
+                   WHERE c2.instrument.id = :instrumentId
+                     AND c2.timeframe = :timeframe) = 1
+            ORDER BY c.openTime ASC
+            """)
+    List<Candle> findByInstrumentTimeframeAndRange(
+            @Param("instrumentId") UUID instrumentId,
+            @Param("timeframe") String timeframe,
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            Pageable pageable);
+
+    @Query("""
+            SELECT c FROM Candle c
+            JOIN FETCH c.instrument
+            WHERE c.instrument.id = :instrumentId
+              AND c.timeframe = :timeframe
+              AND (SELECT COUNT(DISTINCT c2.brokerInstrument.id) FROM Candle c2
+                   WHERE c2.instrument.id = :instrumentId
+                     AND c2.timeframe = :timeframe) = 1
+            ORDER BY c.openTime DESC
+            """)
+    List<Candle> findLatestByInstrumentAndTimeframe(
+            @Param("instrumentId") UUID instrumentId,
+            @Param("timeframe") String timeframe,
+            Pageable pageable);
+
+
     // ── S4: raw broker time and timestamp convention ─────────────────────────
 
     /** Latest stored raw broker time of a series. Incremental ingestion resumes after it. */
