@@ -152,6 +152,11 @@ class ExecutionService:
             acct = self._accounts.get_account()
         except Mt5Unavailable:
             return ["Connected account cannot be determined (MT5 unavailable)."]
+        # MT5 permissions must be explicitly true; missing/unknown values fail closed.
+        if acct.trade_allowed is not True:
+            return ["MT5 account trade_allowed is not true."]
+        if acct.trade_expert is not True:
+            return ["MT5 account trade_expert is not true."]
         key = f"{acct.login}@{acct.server}"
         if key.casefold() not in {a.casefold() for a in _allowed_accounts()}:
             return [f"Account {key} is not in LFT_EXECUTION_ALLOWED_ACCOUNTS."]
