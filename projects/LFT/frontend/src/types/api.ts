@@ -76,6 +76,20 @@ export interface InstrumentResponse {
   createdAt: IsoInstant;
 }
 
+export interface BrokerInstrumentResponse {
+  id: string;
+  instrumentId: string;
+  canonicalSymbol: string;
+  brokerName: string;
+  brokerSymbol: string;
+  pricePrecision: number;
+  volumeMin: number | null;
+  volumeMax: number | null;
+  volumeStep: number | null;
+  contractSize: number | null;
+  active: boolean;
+}
+
 export interface MarketStatusResponse {
   pythonServiceAvailable: boolean;
   mt5Connected: boolean;
