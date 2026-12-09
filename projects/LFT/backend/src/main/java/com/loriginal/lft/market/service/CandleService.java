@@ -123,10 +123,12 @@ public class CandleService {
         var instrument = instrumentRepository.findBySymbol(symbol.toUpperCase())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown instrument: " + symbol));
 
-        if ((from != null || to != null) && hasLegacyRows(instrument.getId(), tf)) {
-            throw new LegacyTimeSeriesException(symbol.toUpperCase() + " " + tf
-                    + " is stored in legacy broker server wall-clock time; UTC from/to filters are"
-                    + " unavailable until the S5 correction. Omit from/to to get the latest candles.");
+        BrokerInstrument brokerInstrument = resolveCandleSource(
+                instrument.getId(), symbol, brokerName, brokerSymbol, tf);
+        if ((from != null || to != null) && hasLegacyRows(brokerInstrument.getId(), tf)) {
+            throw new LegacyTimeSeriesException(symbol.toUpperCase() + " " + tf + " from "
+                    + brokerInstrument.getBrokerName() + "/" + brokerInstrument.getBrokerSymbol()
+                    + " is stored in legacy broker server wall-clock time; UTC from/to filters are unavailable.");
         }
 
         Instant effectiveTo = to != null ? to : clock.instant();
