@@ -5,6 +5,7 @@ import { pythonEnabled } from '../../lib/http';
 import { useFairValueGaps, useIndicator, useLiquidityZones, useStructureEvents, useSupportResistance, useSwings } from '../../hooks/queries';
 import { fromMt5, fromStored, type BarConversion } from './bars';
 import { readBrokerWall, type TerminalTimeframe } from './brokerTime';
+import { TickStream, type StreamState } from './ticks';
 import type { LinePoint, PanelSeriesId } from './chart/LftChart';
 import type { IndicatorResultResponse } from '../../types/api';
 
@@ -42,6 +43,36 @@ export function useMt5Snapshot(symbol: string, tf: TerminalTimeframe, enabled: b
     retry: false,
     placeholderData: undefined,
   });
+}
+
+/** One TickStream per selected symbol; stopped on symbol change, unmount and hidden tab. */
+export function useTickStream(symbol: string): TickStream | null {
+  const [stream, setStream] = useState<TickStream | null>(null);
+  useEffect(() => {
+    if (!pythonEnabled || !symbol) {
+      setStream(null);
+      return;
+    }
+    const s = new TickStream({ symbol, fetchTick: (sym, signal) => getTick(sym, signal) });
+    const onVis = () => (document.hidden ? s.stop() : s.start());
+    setStream(s);
+    if (!document.hidden) s.start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      s.stop();
+    };
+  }, [symbol]);
+  return stream;
+}
+
+const NOOP = () => () => {};
+export function useStreamState(stream: TickStream | null): StreamState | null {
+  return useSyncExternalStore(
+    stream ? (l) => stream.onState(l) : NOOP,
+    () => stream?.getState() ?? null,
+    () => stream?.getState() ?? null,
+  );
 }
 
 /** One TickStream per selected symbol; stopped on symbol change, unmount and hidden tab. */
