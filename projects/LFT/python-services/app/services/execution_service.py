@@ -561,11 +561,11 @@ class ExecutionService:
                 )
                 out.protection_verified = bool(verified)
                 if verified:
-                    details.append("SL/TP values verified against the broker's historical order within half a point.")
+                    out.details.append("SL/TP values verified against the broker's historical order within half a point.")
                 else:
-                    details.append("PROTECTION NOT VERIFIED: position SL/TP could not be matched to the broker's historical order.")
+                    out.details.append("PROTECTION NOT VERIFIED: position SL/TP could not be matched to the broker's historical order.")
             else:
-                details.append("Position no longer open; protection not verifiable.")
+                out.details.append("Position no longer open; protection not verifiable.")
             return out
         if orders:
             return ExecutionResult(**base, status="UNCERTAIN", details=["Order is still active at the broker."])
