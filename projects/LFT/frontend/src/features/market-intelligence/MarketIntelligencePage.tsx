@@ -144,7 +144,7 @@ export default function MarketIntelligencePage() {
               className="rounded-sm border border-ink-600 bg-ink-900 px-2 py-1 text-[12.5px] text-ink-100 focus:border-accent-500"
             >
               <option value="">Choose broker source…</option>
-              {brokerMappings.data.filter((m) => m.active).map((m) => (
+              {(brokerMappings.data ?? []).filter((m) => m.active).map((m) => (
                 <option key={m.id} value={`${m.brokerName}::${m.brokerSymbol}`}>
                   {m.brokerName} · {m.brokerSymbol}
                 </option>
