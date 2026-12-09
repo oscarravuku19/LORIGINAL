@@ -119,6 +119,32 @@ class CandleServiceQueryTest {
     }
 
     @Test
+    void multiplePopulatedBrokerSourcesRequireAnExplicitSelection() {
+        BrokerInstrument exness = new BrokerInstrument();
+        exness.setId(UUID.randomUUID());
+        exness.setInstrument(inst);
+        exness.setBrokerName("MyBroker");
+        exness.setBrokerSymbol("EURUSDm");
+        when(brokerInstruments.findByInstrumentIdAndActiveTrue(inst.getId()))
+                .thenReturn(List.of(brokerInstrument, exness));
+        when(candles.countByBrokerInstrumentIdAndTimeframe(brokerInstrument.getId(), "H1")).thenReturn(5935L);
+        when(candles.countByBrokerInstrumentIdAndTimeframe(exness.getId(), "H1")).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.getCandles("EURUSD", "H1", null, null, 500))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Specify both brokerName and brokerSymbol");
+
+        when(brokerInstruments.findByBrokerNameAndBrokerSymbol("MyBroker", "EURUSDm"))
+                .thenReturn(Optional.of(exness));
+        when(candles.findLatestByBrokerInstrumentAndTimeframe(eq(exness.getId()), eq("H1"), any()))
+                .thenReturn(new ArrayList<>(List.of(candle("2026-12-07T06:00:00Z", 1_796_630_400L, TimeStatus.UTC_CONVERTED))));
+
+        assertThat(service.getCandles("EURUSD", "H1", "MyBroker", "EURUSDm", null, null, 500))
+                .singleElement()
+                .satisfies(row -> assertThat(row.timeStatus()).isEqualTo(TimeStatus.UTC_CONVERTED));
+    }
+
+    @Test
     void aMixedResultIsNeverReturned() {
         legacy(false);
         when(candles.findLatestByBrokerInstrumentAndTimeframe(eq(brokerInstrument.getId()), eq("H1"), any())).thenReturn(new ArrayList<>(List.of(
