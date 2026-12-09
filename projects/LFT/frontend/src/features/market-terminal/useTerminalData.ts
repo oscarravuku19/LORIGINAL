@@ -75,36 +75,6 @@ export function useStreamState(stream: TickStream | null): StreamState | null {
   );
 }
 
-/** One TickStream per selected symbol; stopped on symbol change, unmount and hidden tab. */
-export function useTickStream(symbol: string): TickStream | null {
-  const [stream, setStream] = useState<TickStream | null>(null);
-  useEffect(() => {
-    if (!pythonEnabled || !symbol) {
-      setStream(null);
-      return;
-    }
-    const s = new TickStream({ symbol, fetchTick: (sym, signal) => getTick(sym, signal) });
-    const onVis = () => (document.hidden ? s.stop() : s.start());
-    setStream(s);
-    if (!document.hidden) s.start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      s.stop();
-    };
-  }, [symbol]);
-  return stream;
-}
-
-const NOOP = () => () => {};
-export function useStreamState(stream: TickStream | null): StreamState | null {
-  return useSyncExternalStore(
-    stream ? (l) => stream.onState(l) : NOOP,
-    () => stream?.getState() ?? null,
-    () => stream?.getState() ?? null,
-  );
-}
-
 function toPoints(rows: IndicatorResultResponse[] | undefined): LinePoint[] {
   const out: LinePoint[] = [];
   for (const r of rows ?? []) {
