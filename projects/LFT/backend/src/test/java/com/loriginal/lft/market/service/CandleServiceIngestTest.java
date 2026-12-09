@@ -2,6 +2,7 @@ package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.IngestResult;
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import com.loriginal.lft.market.entity.BrokerInstrument;
 import com.loriginal.lft.market.entity.Candle;
 import com.loriginal.lft.market.entity.Instrument;
@@ -63,6 +64,8 @@ class CandleServiceIngestTest {
     void setUp() {
         candles = mock(CandleRepository.class);
         client = mock(MarketDataClient.class);
+        when(client.getMt5Status()).thenReturn(Optional.of(
+                new PythonMt5StatusDto(true, "connected", "MetaQuotes-Demo", null)));
         Instrument inst = new Instrument();
         inst.setId(UUID.randomUUID());
         inst.setSymbol(SYMBOL);
