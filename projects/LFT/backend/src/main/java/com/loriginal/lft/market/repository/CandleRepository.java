@@ -95,6 +95,10 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
     boolean existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(
             UUID brokerInstrumentId, String timeframe, TimeStatus timeStatus);
 
+    /** True if a canonical instrument already has UTC rows produced by another time rule. */
+    boolean existsByInstrumentIdAndTimeframeAndTzRuleIdNot(
+            UUID instrumentId, String timeframe, String tzRuleId);
+
     /** True if the canonical instrument series holds rows with this convention. */
     boolean existsByInstrumentIdAndTimeframeAndTimeStatus(
             UUID instrumentId, String timeframe, TimeStatus timeStatus);
