@@ -5,11 +5,14 @@ import { pythonEnabled } from '../../lib/http';
 import { useFairValueGaps, useIndicator, useLiquidityZones, useStructureEvents, useSupportResistance, useSwings } from '../../hooks/queries';
 import { fromMt5, fromStored, type BarConversion } from './bars';
 import { readBrokerWall, type TerminalTimeframe } from './brokerTime';
-import { TickStream, type StreamState } from './ticks';
 import type { LinePoint, PanelSeriesId } from './chart/LftChart';
 import type { IndicatorResultResponse } from '../../types/api';
 
 export type HistorySource = 'stored' | 'mt5';
+
+/** Stored history uses the API's 5,000-row maximum so backfilled candles are visible. */
+const STORED_HISTORY_LIMIT = 5_000;
+const MT5_HISTORY_LIMIT = 500;
 
 /**
  * Historical candles for the chart. Loaded once per symbol/timeframe/source and NOT polled:
@@ -18,7 +21,10 @@ export type HistorySource = 'stored' | 'mt5';
 export function useHistory(symbol: string, tf: TerminalTimeframe, source: HistorySource) {
   return useQuery<BarConversion>({
     queryKey: ['terminal', 'history', source, symbol, tf],
-    queryFn: async () => (source === 'stored' ? fromStored(await getCandles(symbol, tf, 500), tf) : fromMt5(await getMt5Candles(symbol, tf, 500), tf)),
+    queryFn: async () =>
+      source === 'stored'
+        ? fromStored(await getCandles(symbol, tf, STORED_HISTORY_LIMIT), tf)
+        : fromMt5(await getMt5Candles(symbol, tf, MT5_HISTORY_LIMIT), tf),
     enabled: !!symbol && (source === 'stored' || pythonEnabled),
     staleTime: Infinity,
     refetchOnWindowFocus: false,
