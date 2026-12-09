@@ -77,6 +77,21 @@ def mt5_historical_rates_diagnostics(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
+@router.get("/mt5/diagnostics/server-time")
+def mt5_server_time_diagnostics(
+    symbol: str,
+    connection: Mt5ConnectionManager = Depends(get_connection_manager),
+) -> dict:
+    """Compare one live tick with UTC; diagnostic only, no conversion or trading."""
+    from fastapi import HTTPException, status
+    try:
+        return connection.get_server_time_diagnostics(symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
 @router.get("/mt5/diagnostics")
 def mt5_diagnostics(
     connection: Mt5ConnectionManager = Depends(get_connection_manager),
