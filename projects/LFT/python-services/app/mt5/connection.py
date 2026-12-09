@@ -203,6 +203,65 @@ class Mt5ConnectionManager:
             "terminal_trade_expert": getattr(account_info, "trade_expert", None),
         }
 
+    def get_server_time_diagnostics(self, symbol: str) -> dict[str, Any]:
+        """
+        Compare a fresh MT5 tick's broker-wall timestamp with this host's UTC clock.
+        The rounded-hour offset is diagnostic evidence only; it is NOT a timezone rule.
+        This method never initializes/reconnects MT5 and never executes trades.
+        """
+        from datetime import datetime, timezone
+
+        if not MT5_AVAILABLE or not self._initialized:
+            raise RuntimeError("Existing MT5 connection is not initialized.")
+        if not symbol or len(symbol) > 32:
+            raise ValueError("Invalid symbol.")
+
+        try:
+            broker_symbol = self.resolve_symbol(symbol)
+            if not mt5.symbol_select(broker_symbol, True):
+                raise RuntimeError(f"MT5 could not select symbol {broker_symbol!r}.")
+            tick = mt5.symbol_info_tick(broker_symbol)
+        except ValueError:
+            raise
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"MT5 server-time diagnostic failed: {type(exc).__name__}") from exc
+
+        if tick is None:
+            raise RuntimeError(f"No current MT5 tick is available for {broker_symbol!r}.")
+        raw_ms = getattr(tick, "time_msc", None)
+        if raw_ms is None:
+            raw_seconds = getattr(tick, "time", None)
+            if raw_seconds is None:
+                raise RuntimeError("MT5 tick has neither time_msc nor time.")
+            raw_ms = int(raw_seconds) * 1000
+        raw_ms = int(raw_ms)
+        if raw_ms <= 0:
+            raise RuntimeError("MT5 returned an invalid tick timestamp.")
+
+        observed_utc = datetime.now(timezone.utc)
+        utc_ms = int(observed_utc.timestamp() * 1000)
+        raw_minus_utc_ms = raw_ms - utc_ms
+        hour_ms = 3_600_000
+        offset_candidate_ms = round(raw_minus_utc_ms / hour_ms) * hour_ms
+        residual_ms = raw_minus_utc_ms - offset_candidate_ms
+        return {
+            "read_only": True,
+            "server": getattr(mt5.account_info(), "server", None),
+            "requested_symbol": symbol,
+            "broker_symbol": broker_symbol,
+            "observed_utc": observed_utc.isoformat(),
+            "tick_server_time_raw": raw_ms // 1000,
+            "tick_server_time_raw_msc": raw_ms,
+            "raw_minus_utc_seconds": round(raw_minus_utc_ms / 1000, 3),
+            "nearest_hour_offset_candidate_seconds": offset_candidate_ms // 1000,
+            "residual_after_candidate_seconds": round(residual_ms / 1000, 3),
+            "estimated_tick_age_seconds": round(-residual_ms / 1000, 3),
+            "candidate_is_plausible": abs(residual_ms) <= 120_000,
+            "warning": "Current-time observation only; not proof of historical DST rules or an approved conversion rule.",
+        }
+
     def get_historical_rates_diagnostics(
         self, symbol: str, timeframe: str, server_from: int, server_to: int,
     ) -> dict[str, Any]:
