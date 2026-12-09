@@ -7,7 +7,7 @@ import { Empty, ErrorState, Loading } from '../../components/ui/States';
 import { Tag, trendTone, volatilityTone } from '../../components/ui/StatusBadge';
 import { DataTable } from '../../components/tables/DataTable';
 import { Watchlist } from '../../components/dashboard/Watchlist';
-import { useClassifications, useInstruments, useMarketStatus, useSymbolDigits } from '../../hooks/queries';
+import { useBrokerMappings, useClassifications, useInstruments, useMarketStatus, useSymbolDigits } from '../../hooks/queries';
 import { pythonEnabled } from '../../lib/http';
 import { formatNumber, formatPrice, formatUtc } from '../../utils/format';
 import { TERMINAL_TIMEFRAMES, type TerminalTimeframe } from '../market-terminal/brokerTime';
@@ -30,12 +30,17 @@ export default function MarketIntelligencePage() {
   const [picked, setPicked] = useState<string | null>(null);
   const [tf, setTf] = useState<TerminalTimeframe>('H1');
   const [source, setSource] = useState<HistorySource>('stored');
+  const [selectedBrokerKey, setSelectedBrokerKey] = useState('');
   const [selected, setSelected] = useState<Drawing | null>(null);
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const visibility = useOverlayVisibility();
 
   const symbol = picked ?? instruments.data?.find((i) => i.symbol === 'EURUSD')?.symbol ?? instruments.data?.[0]?.symbol ?? '';
-  const history = useHistory(symbol, tf, source);
+  const brokerMappings = useBrokerMappings(symbol);
+  const selectedBroker = brokerMappings.data?.find(
+    (m) => `${m.brokerName}::${m.brokerSymbol}` === selectedBrokerKey,
+  ) ?? null;
+  const history = useHistory(symbol, tf, source, selectedBroker);
   const bars = useMemo(() => history.data?.bars ?? [], [history.data]);
   const [symbolDigits] = useSymbolDigits(symbol ? [symbol] : []);
   const mt5Digits = symbolDigits?.data ?? null;
@@ -62,12 +67,13 @@ export default function MarketIntelligencePage() {
   const cls = useClassifications(symbol, tf, 50);
   const latestCls = cls.data?.[cls.data.length - 1];
 
-  const seriesKey = `${source}|${symbol}|${tf}`;
+  const seriesKey = `${source}|${symbol}|${tf}|${selectedBrokerKey}`;
   const onEngineStatus = useCallback((s: EngineStatus) => setEngine({ ...s }), []);
 
   const select = (sym: string) => {
     setPicked(sym);
     setSelected(null);
+    setSelectedBrokerKey('');
   };
 
   const grouped = CATEGORY_ORDER.map((c) => ({ c, items: (instruments.data ?? []).filter((i) => i.category === c).sort((a, b) => a.symbol.localeCompare(b.symbol)) })).filter((g) => g.items.length);
@@ -126,6 +132,26 @@ export default function MarketIntelligencePage() {
           }}
           options={TERMINAL_TIMEFRAMES.map((t) => ({ value: t, label: t }))}
         />
+        {source === 'stored' && (brokerMappings.data?.length ?? 0) > 1 && (
+          <label className="flex items-center gap-2 text-[12px] text-ink-400">
+            <span>Broker history</span>
+            <select
+              value={selectedBrokerKey}
+              onChange={(e) => {
+                setSelectedBrokerKey(e.target.value);
+                setSelected(null);
+              }}
+              className="rounded-sm border border-ink-600 bg-ink-900 px-2 py-1 text-[12.5px] text-ink-100 focus:border-accent-500"
+            >
+              <option value="">Choose broker source…</option>
+              {brokerMappings.data.filter((m) => m.active).map((m) => (
+                <option key={m.id} value={`${m.brokerName}::${m.brokerSymbol}`}>
+                  {m.brokerName} · {m.brokerSymbol}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <Segmented
           label="History source"
           value={source}
