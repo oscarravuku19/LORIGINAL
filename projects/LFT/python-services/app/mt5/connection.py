@@ -181,12 +181,24 @@ class Mt5ConnectionManager:
         try:
             tf = get_mt5_timeframe(timeframe)
             if not mt5.symbol_select(symbol, True):
-                raise RuntimeError("MT5 could not select the requested symbol.")
+                error = mt5.last_error()
+                raise RuntimeError(
+                    f"MT5 could not select symbol {symbol!r} (last_error={error!r})."
+                )
             rates = mt5.copy_rates_range(symbol, tf, server_from, server_to - 1)
         except ValueError:
             raise
+        except RuntimeError:
+            raise
         except Exception as exc:
-            raise RuntimeError(f"Raw historical-rate query failed: {type(exc).__name__}") from exc
+            try:
+                error = mt5.last_error()
+            except Exception:
+                error = "unavailable"
+            raise RuntimeError(
+                f"Raw historical-rate query failed: {type(exc).__name__}: {exc}; "
+                f"last_error={error!r}"
+            ) from exc
         if rates is None:
             error = mt5.last_error()
             raise RuntimeError(f"MT5 returned no rates array (last_error={error!r}).")
