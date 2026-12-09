@@ -183,6 +183,17 @@ public class CandleService {
 
     // ── Internal ──────────────────────────────────────────────────────────────
 
+    private void assertCompatibleTimeRule(
+            BrokerInstrument bi, String timeframe, BrokerTimeConverter activeConverter) {
+        if (candleRepository.existsByInstrumentIdAndTimeframeAndTzRuleIdNot(
+                bi.getInstrument().getId(), timeframe, activeConverter.ruleId())) {
+            throw new IllegalStateException("Refusing to mix timestamp rules for "
+                    + bi.getInstrument().getSymbol() + " " + timeframe + ". Existing candles use a "
+                    + "different broker time rule; broker-specific candle storage/query separation "
+                    + "is required before ingesting " + activeConverter.ruleId() + ".");
+        }
+    }
+
     private BrokerTimeConverter converterForConnectedServer() {
         PythonMt5StatusDto status = marketDataClient.getMt5Status()
                 .filter(PythonMt5StatusDto::connected)
@@ -215,6 +226,7 @@ public class CandleService {
         // Resolve the rule from the connected terminal identity, never from the user-defined
         // brokerName mapping. Unknown or disconnected terminals fail closed.
         BrokerTimeConverter activeConverter = converterForConnectedServer();
+        assertCompatibleTimeRule(bi, tf, activeConverter);
 
         // ── Step 1: request bounds in raw broker server time (C2, D13) ────────
         Long serverFrom;
