@@ -1,13 +1,19 @@
 """
 LFT Market Data Service — entry point.
 
-READ-ONLY service. No order execution, no position modification.
-Provides historical candle data, instrument metadata and MT5 status
-to the Java backend.
+Provides market data and a separately guarded DEMO-only execution API.
+Order execution remains disabled unless explicit environment safeguards are configured.
 """
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Populate os.environ because execution guards read their switches and shared token
+# directly at request time. The same .env file is imported by Spring Boot.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,11 +29,10 @@ logger = logging.getLogger(__name__)
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="LFT Market Data Service",
+        title="LFT Market Data and DEMO Execution Service",
         description=(
-            "READ-ONLY market data service for LORiginal Forex Trader. "
-            "Provides MT5 instrument metadata and historical OHLCV candles. "
-            "No order execution is implemented or permitted."
+            "Market data service for LORiginal Forex Trader, with a separately guarded "
+            "DEMO-only order execution API. Execution is disabled by default."
         ),
         version="0.1.0",
         docs_url="/docs",
