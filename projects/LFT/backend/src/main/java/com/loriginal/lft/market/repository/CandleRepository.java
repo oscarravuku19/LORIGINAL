@@ -23,14 +23,14 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
     @Query("""
             SELECT c FROM Candle c
             JOIN FETCH c.instrument
-            WHERE c.instrument.id = :instrumentId
+            WHERE c.brokerInstrument.id = :brokerInstrumentId
               AND c.timeframe = :timeframe
               AND c.openTime >= :from
               AND c.openTime <= :to
             ORDER BY c.openTime ASC
             """)
-    List<Candle> findByInstrumentTimeframeAndRange(
-            @Param("instrumentId") UUID instrumentId,
+    List<Candle> findByBrokerInstrumentTimeframeAndRange(
+            @Param("brokerInstrumentId") UUID brokerInstrumentId,
             @Param("timeframe") String timeframe,
             @Param("from") Instant from,
             @Param("to") Instant to,
@@ -43,12 +43,12 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
     @Query("""
             SELECT c FROM Candle c
             JOIN FETCH c.instrument
-            WHERE c.instrument.id = :instrumentId
+            WHERE c.brokerInstrument.id = :brokerInstrumentId
               AND c.timeframe = :timeframe
             ORDER BY c.openTime DESC
             """)
-    List<Candle> findLatestByInstrumentAndTimeframe(
-            @Param("instrumentId") UUID instrumentId,
+    List<Candle> findLatestByBrokerInstrumentAndTimeframe(
+            @Param("brokerInstrumentId") UUID brokerInstrumentId,
             @Param("timeframe") String timeframe,
             Pageable pageable);
 
@@ -65,7 +65,7 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
             @Param("brokerInstrumentId") UUID brokerInstrumentId,
             @Param("timeframe") String timeframe);
 
-    long countByInstrumentIdAndTimeframe(UUID instrumentId, String timeframe);
+    long countByBrokerInstrumentIdAndTimeframe(UUID brokerInstrumentId, String timeframe);
 
     // ── S4: raw broker time and timestamp convention ─────────────────────────
 
@@ -96,10 +96,10 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
             UUID brokerInstrumentId, String timeframe, TimeStatus timeStatus);
 
     /** True if a canonical instrument already has UTC rows produced by another time rule. */
-    boolean existsByInstrumentIdAndTimeframeAndTzRuleIdNot(
+    boolean existsByBrokerInstrumentIdAndTimeframeAndTzRuleIdNot(
             UUID instrumentId, String timeframe, String tzRuleId);
 
     /** True if the canonical instrument series holds rows with this convention. */
-    boolean existsByInstrumentIdAndTimeframeAndTimeStatus(
+    boolean existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(
             UUID instrumentId, String timeframe, TimeStatus timeStatus);
 }
