@@ -3,6 +3,7 @@ package com.loriginal.lft.market.service;
 import com.loriginal.lft.market.dto.CandleResponse;
 import com.loriginal.lft.market.dto.IngestResult;
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import com.loriginal.lft.market.entity.BrokerInstrument;
 import com.loriginal.lft.market.entity.Candle;
 import com.loriginal.lft.market.entity.MarketDataSync;
@@ -182,6 +183,17 @@ public class CandleService {
 
     // ── Internal ──────────────────────────────────────────────────────────────
 
+    private BrokerTimeConverter converterForConnectedServer() {
+        PythonMt5StatusDto status = marketDataClient.getMt5Status()
+                .filter(PythonMt5StatusDto::connected)
+                .orElseThrow(() -> new IllegalStateException(
+                        "MT5 status is unavailable or disconnected; refusing candle timestamp conversion."));
+        BrokerTimeConverter selected = BrokerTimeConverter.forServer(status.server());
+        // Reuse the configured bean when it is the selected rule (MetaQuotes-Demo).
+        return selected.ruleId().equals(converter.ruleId()) ? converter : selected;
+    }
+
+
     private IngestResult ingest(String brokerName, String brokerSymbol, String timeframe,
                                 Instant from, Instant to, int pageLimit, boolean exhaustWindow) {
         String tf = Timeframe.fromLabel(timeframe).getLabel();
@@ -200,11 +212,15 @@ public class CandleService {
 
         assertWritable(bi, tf);
 
+        // Resolve the rule from the connected terminal identity, never from the user-defined
+        // brokerName mapping. Unknown or disconnected terminals fail closed.
+        BrokerTimeConverter activeConverter = converterForConnectedServer();
+
         // ── Step 1: request bounds in raw broker server time (C2, D13) ────────
         Long serverFrom;
-        Long serverTo = to != null ? converter.toServerWallSeconds(to) : null;
+        Long serverTo = to != null ? activeConverter.toServerWallSeconds(to) : null;
         if (from != null) {
-            serverFrom = converter.toServerWallSeconds(from);
+            serverFrom = activeConverter.toServerWallSeconds(from);
         } else {
             serverFrom = candleRepository.findMaxServerTimeRaw(bi.getId(), tf).map(r -> r + 1).orElse(null);
             log.debug("Incremental ingestion {} {}: server_from={}", brokerSymbol, tf, serverFrom);
@@ -222,7 +238,7 @@ public class CandleService {
         List<BrokerBar> completed = new ArrayList<>();
         int skippedCurrent = 0;
         for (PythonCandleDto dto : raw) {
-            BrokerTimestamp ts = converter.convert(dto.serverTimeRaw()); // throws on DST gap/overlap
+            BrokerTimestamp ts = activeConverter.convert(dto.serverTimeRaw()); // throws on DST gap/overlap
             if ((from != null && ts.utc().isBefore(from)) || (to != null && !ts.utc().isBefore(to))) {
                 throw new IllegalStateException("Boundary invariant violated: raw " + dto.serverTimeRaw()
                         + " -> " + ts.utc() + " is outside the UTC window [" + from + ", " + to + ").");
