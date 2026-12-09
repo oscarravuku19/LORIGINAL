@@ -8,43 +8,64 @@ import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.net.URI;
 import java.sql.Connection;
 import java.util.Arrays;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * Refuses to run Flyway against the production database {@code lft_db} unless
- * {@code lft.flyway.production-approved=true} is set explicitly for an approved deployment.
- * Also refuses the test-only location {@code db/migration-test} on {@code lft_db} under any circumstances.
- * Startup fails before any migration runs.
+ * Requires explicit approval before Flyway can migrate the remote production database
+ * {@code lft_db}. A loopback PostgreSQL instance is treated as a local development
+ * database. Test-only migration locations are never allowed on {@code lft_db}.
  */
 @Configuration
 public class ProductionMigrationGuard {
 
     private static final Logger log = LoggerFactory.getLogger(ProductionMigrationGuard.class);
     static final String PRODUCTION_DB = "lft_db";
+    private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
 
     @Bean
     public FlywayMigrationStrategy guardedMigrationStrategy(
             @Value("${lft.flyway.production-approved:false}") boolean productionApproved) {
         return flyway -> {
             String db = databaseName(flyway);
+            String url = flyway.getConfiguration().getUrl();
             boolean testLocations = Arrays.stream(flyway.getConfiguration().getLocations())
                     .anyMatch(l -> l.getDescriptor().contains("migration-test"));
-            check(db, productionApproved, testLocations);
-            log.info("Flyway migrating database '{}' (test locations: {})", db, testLocations);
+            check(db, url, productionApproved, testLocations);
+            log.info("Flyway migrating database '{}' (local connection: {}, test locations: {})",
+                    db, isLoopbackPostgresUrl(url), testLocations);
             flyway.migrate();
         };
     }
 
     static void check(String db, boolean productionApproved, boolean testLocations) {
+        check(db, null, productionApproved, testLocations);
+    }
+
+    static void check(String db, String jdbcUrl, boolean productionApproved, boolean testLocations) {
         if (PRODUCTION_DB.equalsIgnoreCase(db)) {
             if (testLocations) {
-                throw new IllegalStateException("Refusing to apply test-only migrations (db/migration-test) to production database lft_db.");
+                throw new IllegalStateException("Refusing to apply test-only migrations (db/migration-test) to database lft_db.");
             }
-            if (!productionApproved) {
-                throw new IllegalStateException("Refusing to run Flyway against production database lft_db without "
+            if (!isLoopbackPostgresUrl(jdbcUrl) && !productionApproved) {
+                throw new IllegalStateException("Refusing to run Flyway against remote production database lft_db without "
                         + "lft.flyway.production-approved=true (separate approval required).");
             }
+        }
+    }
+
+    private static boolean isLoopbackPostgresUrl(String jdbcUrl) {
+        if (jdbcUrl == null || !jdbcUrl.startsWith("jdbc:postgresql://")) {
+            return false;
+        }
+        try {
+            String host = URI.create(jdbcUrl.substring("jdbc:".length())).getHost();
+            return host != null && LOOPBACK_HOSTS.contains(host.toLowerCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return false;
         }
     }
 
