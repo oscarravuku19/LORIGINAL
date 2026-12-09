@@ -271,8 +271,8 @@ export default function MarketIntelligencePage() {
       </Notice>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <ClassificationTable rows={cls.data} isPending={cls.isPending} error={cls.error} />
-        <SwingTable swings={analysis.swings} digits={digits} />
+        <ClassificationTable rows={analysisSourceSafe ? cls.data : undefined} isPending={analysisSourceSafe && cls.isPending} error={analysisSourceSafe ? cls.error : undefined} />
+        <SwingTable swings={analysisSourceSafe ? analysis.swings : []} digits={digits} />
       </div>
 
       <Card id="mi-watch" title="Instruments" subtitle="Select an instrument to open it in the terminal" className="mt-4">
