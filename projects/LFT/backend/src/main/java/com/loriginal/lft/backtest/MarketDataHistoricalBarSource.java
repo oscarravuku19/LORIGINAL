@@ -2,6 +2,7 @@ package com.loriginal.lft.backtest;
 
 import com.loriginal.lft.market.dto.PythonCandleDto;
 import com.loriginal.lft.market.dto.PythonHistoricalSpreadDto;
+import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import com.loriginal.lft.market.service.MarketDataClient;
 import com.loriginal.lft.market.service.MarketDataException;
 import com.loriginal.lft.market.time.BrokerTimeConverter;
@@ -54,6 +55,20 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
 
     @Override
     public HistoricalSeries load(String symbol, String timeframe, Instant fromUtc, Instant toUtc) {
+        // Resolve timestamp semantics from the connected terminal identity. A user-defined
+        // broker mapping is not proof of the MT5 server's clock. Fail closed when unavailable.
+        BrokerTimeConverter activeConverter;
+        try {
+            PythonMt5StatusDto status = client.getMt5Status()
+                    .filter(PythonMt5StatusDto::connected)
+                    .orElseThrow(() -> new BacktestDataException(
+                            "MT5 status is unavailable or disconnected; refusing historical timestamp conversion."));
+            activeConverter = BrokerTimeConverter.forServer(status.server());
+        } catch (BacktestDataException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new BacktestDataException("Unable to resolve MT5 broker time rule: " + e.getMessage(), e);
+        }
         Long tfSeconds = LiveMarketSnapshotProvider.TF_SECONDS.get(timeframe);
         if (tfSeconds == null) {
             throw new BacktestDataException("timeframe " + timeframe + " is not supported (" + LiveMarketSnapshotProvider.TF_SECONDS.keySet() + ")");
@@ -61,8 +76,8 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
         if (!fromUtc.isBefore(toUtc)) {
             throw new BacktestDataException("empty window for " + symbol + " " + timeframe + ": " + fromUtc + " .. " + toUtc);
         }
-        long serverFrom = converter.toServerWallSeconds(fromUtc);
-        long serverTo = converter.toServerWallSeconds(toUtc);
+        long serverFrom = activeConverter.toServerWallSeconds(fromUtc);
+        long serverTo = activeConverter.toServerWallSeconds(toUtc);
         Instant now = clock.instant();
         Instant effectiveEnd = toUtc.isBefore(now) ? toUtc : now;
 
@@ -100,7 +115,7 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
                 }
                 Instant open;
                 try {
-                    open = converter.toUtc(raw);
+                    open = activeConverter.toUtc(raw);
                 } catch (BrokerTimeException e) {
                     throw new BacktestDataException("DST conversion refused for " + symbol + " " + timeframe + " bar raw " + raw
                             + ": " + e.getMessage(), e);
@@ -159,7 +174,7 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
             long seconds = Math.floorDiv(millis, 1000L);
             long remainderMillis = Math.floorMod(millis, 1000L);
             try {
-                firstTickTimes.add(converter.toUtc(seconds).plusMillis(remainderMillis));
+                firstTickTimes.add(activeConverter.toUtc(seconds).plusMillis(remainderMillis));
             } catch (BrokerTimeException e) {
                 throw new BacktestDataException("DST conversion refused for first tick of " + symbol + " " + timeframe
                         + " bar raw " + row.barOpenRaw() + ": " + e.getMessage(), e);
