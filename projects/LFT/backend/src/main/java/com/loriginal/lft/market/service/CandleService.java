@@ -106,7 +106,17 @@ public class CandleService {
     @Transactional(readOnly = true)
     public List<CandleResponse> getCandles(
             String symbol, String timeframe, Instant from, Instant to, int limit) {
+        return getCandles(symbol, timeframe, null, null, from, to, limit);
+    }
 
+    @Transactional(readOnly = true)
+    public List<CandleResponse> getCandles(
+            String symbol, String timeframe, String brokerName, String brokerSymbol,
+            Instant from, Instant to, int limit) {
+
+        if ((brokerName == null) != (brokerSymbol == null)) {
+            throw new IllegalArgumentException("brokerName and brokerSymbol must be supplied together.");
+        }
         String tf = Timeframe.fromLabel(timeframe).getLabel();
         int effectiveLimit = Math.min(limit <= 0 ? DEFAULT_LIMIT : limit, MAX_LIMIT);
 
@@ -124,12 +134,12 @@ public class CandleService {
 
         List<Candle> candles;
         if (from != null) {
-            candles = candleRepository.findByInstrumentTimeframeAndRange(
-                    instrument.getId(), tf, from, effectiveTo, page);
+            candles = candleRepository.findByBrokerInstrumentTimeframeAndRange(
+                    brokerInstrument.getId(), tf, from, effectiveTo, page);
         } else {
             // No from: fetch most-recent N (newest first) then reverse to chronological
-            candles = candleRepository.findLatestByInstrumentAndTimeframe(
-                    instrument.getId(), tf, page).reversed();
+            candles = candleRepository.findLatestByBrokerInstrumentAndTimeframe(
+                    brokerInstrument.getId(), tf, page).reversed();
         }
 
         long statuses = candles.stream().map(Candle::getTimeStatus).distinct().count();
@@ -174,7 +184,7 @@ public class CandleService {
     @Transactional(readOnly = true)
     public void assertWritable(BrokerInstrument bi, String timeframe) {
         String tf = Timeframe.fromLabel(timeframe).getLabel();
-        if (hasLegacyRows(bi.getInstrument().getId(), tf)) {
+        if (hasLegacyRows(bi.getId(), tf)) {
             throw new LegacyTimeSeriesException(bi.getInstrument().getSymbol() + " " + tf
                     + " holds legacy broker wall-clock candles. Writing UTC-converted candles would mix"
                     + " timestamp conventions; ingestion and backfill for this series are blocked until S5.");
@@ -183,10 +193,33 @@ public class CandleService {
 
     // ── Internal ──────────────────────────────────────────────────────────────
 
+    private BrokerInstrument resolveCandleSource(
+            UUID instrumentId, String symbol, String brokerName, String brokerSymbol, String timeframe) {
+        if (brokerName != null) {
+            return brokerInstrumentRepository.findByBrokerNameAndBrokerSymbol(brokerName, brokerSymbol)
+                    .filter(bi -> bi.isActive() && bi.getInstrument().getId().equals(instrumentId))
+                    .orElseThrow(() -> new IllegalArgumentException("No active broker mapping for "
+                            + symbol + " with brokerName='" + brokerName + "' and brokerSymbol='"
+                            + brokerSymbol + "'."));
+        }
+
+        List<BrokerInstrument> mappings = brokerInstrumentRepository.findByInstrumentIdAndActiveTrue(instrumentId);
+        if (mappings.isEmpty()) {
+            throw new IllegalArgumentException("No active broker mapping exists for " + symbol + ".");
+        }
+        List<BrokerInstrument> populated = mappings.stream()
+                .filter(bi -> candleRepository.countByBrokerInstrumentIdAndTimeframe(bi.getId(), timeframe) > 0)
+                .toList();
+        if (populated.size() == 1) return populated.getFirst();
+        if (populated.isEmpty() && mappings.size() == 1) return mappings.getFirst();
+        throw new IllegalStateException("Multiple broker candle sources exist for " + symbol
+                + ". Specify both brokerName and brokerSymbol to select one source.");
+    }
+
     private void assertCompatibleTimeRule(
             BrokerInstrument bi, String timeframe, BrokerTimeConverter activeConverter) {
-        if (candleRepository.existsByInstrumentIdAndTimeframeAndTzRuleIdNot(
-                bi.getInstrument().getId(), timeframe, activeConverter.ruleId())) {
+        if (candleRepository.existsByBrokerInstrumentIdAndTimeframeAndTzRuleIdNot(
+                bi.getId(), timeframe, activeConverter.ruleId())) {
             throw new IllegalStateException("Refusing to mix timestamp rules for "
                     + bi.getInstrument().getSymbol() + " " + timeframe + ". Existing candles use a "
                     + "different broker time rule; broker-specific candle storage/query separation "
@@ -427,9 +460,9 @@ public class CandleService {
                 && Objects.equals(s.getSpread(), d.spread());
     }
 
-    private boolean hasLegacyRows(UUID instrumentId, String tf) {
-        return candleRepository.existsByInstrumentIdAndTimeframeAndTimeStatus(
-                instrumentId, tf, TimeStatus.LEGACY_SERVER_WALL);
+    private boolean hasLegacyRows(UUID brokerInstrumentId, String tf) {
+        return candleRepository.existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(
+                brokerInstrumentId, tf, TimeStatus.LEGACY_SERVER_WALL);
     }
 
     private void updateSyncRecord(BrokerInstrument bi, String timeframe, int candlesSynced) {
