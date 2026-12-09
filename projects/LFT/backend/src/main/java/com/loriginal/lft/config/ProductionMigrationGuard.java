@@ -14,11 +14,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * Requires explicit approval before Flyway can migrate the remote production database
- * {@code lft_db}. A loopback PostgreSQL instance is treated as a local development
- * database. Test-only migration locations are never allowed on {@code lft_db}.
- */
+/** Protects remote production migrations while allowing the local development database. */
 @Configuration
 public class ProductionMigrationGuard {
 
@@ -30,13 +26,12 @@ public class ProductionMigrationGuard {
     public FlywayMigrationStrategy guardedMigrationStrategy(
             @Value("${lft.flyway.production-approved:false}") boolean productionApproved) {
         return flyway -> {
-            String db = databaseName(flyway);
-            String url = flyway.getConfiguration().getUrl();
+            TargetDatabase target = targetDatabase(flyway);
             boolean testLocations = Arrays.stream(flyway.getConfiguration().getLocations())
                     .anyMatch(l -> l.getDescriptor().contains("migration-test"));
-            check(db, url, productionApproved, testLocations);
+            check(target.name(), target.url(), productionApproved, testLocations);
             log.info("Flyway migrating database '{}' (local connection: {}, test locations: {})",
-                    db, isLoopbackPostgresUrl(url), testLocations);
+                    target.name(), isLoopbackPostgresUrl(target.url()), testLocations);
             flyway.migrate();
         };
     }
@@ -69,11 +64,15 @@ public class ProductionMigrationGuard {
         }
     }
 
-    private static String databaseName(Flyway flyway) {
+    private static TargetDatabase targetDatabase(Flyway flyway) {
         try (Connection c = flyway.getConfiguration().getDataSource().getConnection()) {
-            return c.getCatalog();
+            // Spring Boot supplies Flyway with the configured DataSource; obtain its URL
+            // from JDBC metadata because Flyway's own URL may be unset.
+            return new TargetDatabase(c.getCatalog(), c.getMetaData().getURL());
         } catch (Exception e) {
             throw new IllegalStateException("Cannot determine the target database before migrating: " + e.getMessage(), e);
         }
     }
+
+    private record TargetDatabase(String name, String url) { }
 }
