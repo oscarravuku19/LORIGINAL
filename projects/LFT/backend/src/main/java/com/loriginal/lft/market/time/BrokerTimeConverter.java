@@ -99,7 +99,7 @@ public final class BrokerTimeConverter {
 
     /** IANA tz database version used by this JVM for the zone (record it with converted data). */
     public String tzdbVersion() {
-        return ZoneRulesProvider.getVersions(zone.getId()).lastKey();
+        return rules.isFixedOffset() ? "fixed" : ZoneRulesProvider.getVersions(zone.getId()).lastKey();
     }
 
     // ── Server wall clock → UTC ──────────────────────────────────────────────
