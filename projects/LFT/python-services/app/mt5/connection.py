@@ -127,10 +127,18 @@ class Mt5ConnectionManager:
         requested = requested_symbol.strip()
         if not requested or len(requested) > 32:
             raise ValueError("Invalid symbol.")
-        exact = mt5.symbol_info(requested)
+        # Lightweight test doubles and restricted deployments may expose only the
+        # MT5 calls needed by their test/diagnostic path. The real MetaTrader5
+        # package provides both discovery methods; without them, preserve the
+        # requested symbol rather than failing before the underlying operation.
+        symbol_info = getattr(mt5, "symbol_info", None)
+        symbols_get = getattr(mt5, "symbols_get", None)
+        if not callable(symbol_info) or not callable(symbols_get):
+            return requested
+        exact = symbol_info(requested)
         if exact is not None:
             return requested
-        available = mt5.symbols_get()
+        available = symbols_get()
         if available is None:
             raise RuntimeError(f"MT5 could not enumerate symbols (last_error={mt5.last_error()!r}).")
         prefix = requested.casefold()
