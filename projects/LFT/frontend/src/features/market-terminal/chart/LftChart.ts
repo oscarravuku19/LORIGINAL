@@ -25,8 +25,9 @@ import type { MarkerDrawing, ZoneDrawing } from '../drawings';
 
 /**
  * Thin imperative wrapper around TradingView Lightweight Charts (v5).
- * Chart time values are broker wall-clock seconds; the library renders them without any
- * timezone shift, so the axis shows broker server time (labelled as such in the UI).
+ * Chart time values are epoch seconds and Lightweight Charts renders them on a UTC axis.
+ * Stored candles are UTC-normalized by the backend; MT5-direct candles retain raw broker
+ * wall-clock values, so the UI labels that mode as unconverted server time.
  */
 
 export interface LinePoint {
