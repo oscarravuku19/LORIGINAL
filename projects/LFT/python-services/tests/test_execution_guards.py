@@ -67,6 +67,18 @@ def test_non_demo_rejected(client, fake, exec_env, url, mode):
 
 
 @pytest.mark.parametrize("url", ENDPOINTS)
+@pytest.mark.parametrize(("field", "reason"), [
+    ("trade_allowed", "trade_allowed"),
+    ("trade_expert", "trade_expert"),
+])
+def test_account_trade_permissions_required(client, fake, exec_env, url, field, reason):
+    setattr(fake.account, field, False)
+    r = client.post(url, json=body(), headers=H)
+    assert r.status_code == 403 and reason in r.json()["detail"]["reasons"][0]
+    assert no_trade_calls(fake)
+
+
+@pytest.mark.parametrize("url", ENDPOINTS)
 def test_kill_file_blocks(client, fake, exec_env, url):
     (exec_env / "KILL").write_text("x")
     r = client.post(url, json=body(), headers=H)
@@ -101,6 +113,17 @@ def test_status_default_disabled(client, fake, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     j = client.get("/execution/status").json()
     assert j["enabled"] is False and j["token_configured"] is False and j["allowed"] is False and j["reasons"]
+
+
+@pytest.mark.parametrize(("field", "reason"), [
+    ("trade_allowed", "trade_allowed"),
+    ("trade_expert", "trade_expert"),
+])
+def test_status_reports_account_trade_permission_blocks(client, fake, exec_env, field, reason):
+    setattr(fake.account, field, False)
+    j = client.get("/execution/status").json()
+    assert j["allowed"] is False and any(reason in item for item in j["reasons"])
+    assert no_trade_calls(fake)
 
 
 def test_status_reports_kill_file(client, fake, exec_env):
