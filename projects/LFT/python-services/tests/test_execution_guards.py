@@ -343,6 +343,33 @@ def test_lookup_found_filled(client, fake):
     assert j["status"] == "FILLED" and j["position_ticket"] == 900 and j["volume_filled"] == "0.1"
     assert no_trade_calls(fake)
 
+@pytest.mark.parametrize(("position_sl", "position_tp", "expected"), [
+    (1.095, 1.108, True),
+    (1.094, 1.108, False),
+    (1.095, 1.109, False),
+    (0.0, 1.108, False),
+])
+def test_lookup_verifies_protection_against_historical_order(client, fake, position_sl, position_tp, expected):
+    fake.positions = [position(sl=position_sl, tp=position_tp)]
+    fake.deals = [SimpleNamespace(ticket=5, order=4, position_id=900, comment="LFT abc-12345678", entry=0,
+                                  volume=0.1, price=1.1, time=1_800_000_000)]
+    fake.history_orders = [SimpleNamespace(ticket=4, comment="LFT abc-12345678", volume_initial=0.1,
+                                           sl=1.095, tp=1.108)]
+    j = client.get("/execution/orders/abc-12345678").json()
+    assert j["status"] == "FILLED"
+    assert j["protection_verified"] is expected
+    assert no_trade_calls(fake)
+
+
+def test_lookup_cannot_verify_protection_without_historical_order(client, fake):
+    fake.positions = [position()]
+    fake.deals = [SimpleNamespace(ticket=5, order=4, position_id=900, comment="LFT abc-12345678", entry=0,
+                                  volume=0.1, price=1.1, time=1_800_000_000)]
+    j = client.get("/execution/orders/abc-12345678").json()
+    assert j["status"] == "FILLED" and j["protection_verified"] is False
+    assert any("PROTECTION NOT VERIFIED" in detail for detail in j["details"])
+    assert no_trade_calls(fake)
+
 
 def test_lookup_requires_no_guards_and_validates_id(client, fake):
     assert client.get("/execution/orders/x").status_code == 422
