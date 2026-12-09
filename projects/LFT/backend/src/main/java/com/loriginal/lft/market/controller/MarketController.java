@@ -117,13 +117,15 @@ public class MarketController {
     public ResponseEntity<ApiResponse<List<CandleResponse>>> getCandles(
             @PathVariable String symbol,
             @RequestParam String timeframe,
+            @RequestParam(required = false) String brokerName,
+            @RequestParam(required = false) String brokerSymbol,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "500") int limit
     ) {
         try {
             List<CandleResponse> candles = candleService.getCandles(
-                    symbol, timeframe, from, to, limit);
+                    symbol, timeframe, brokerName, brokerSymbol, from, to, limit);
             return ResponseEntity.ok(ApiResponse.success(
                     candles.size() + " candles.", candles));
         } catch (IllegalArgumentException e) {
