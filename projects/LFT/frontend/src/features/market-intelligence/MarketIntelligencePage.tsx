@@ -255,7 +255,7 @@ export default function MarketIntelligencePage() {
                 <Row k="ADX 14" v={formatNumber(analysis.panels.adx.at(-1)?.value, 1)} />
                 <Row k="DI+ / DI−" v={`${formatNumber(analysis.panels.diPlus.at(-1)?.value, 1)} / ${formatNumber(analysis.panels.diMinus.at(-1)?.value, 1)}`} />
                 <Row k="ATR 14" v={formatPrice(analysis.panels.atr.at(-1)?.value, digits)} />
-                <Row k="Analysed candle" v={`${formatUtc(latestCls.candleTime).replace(' UTC', '')} server`} />
+                <Row k="Analysed candle" v={`${formatUtc(latestCls.candleTime).replace(' UTC', '')} UTC`} />
               </dl>
             ) : (
               <p className="text-[11.5px] text-ink-500">No classification stored for {symbol} {tf}.</p>
