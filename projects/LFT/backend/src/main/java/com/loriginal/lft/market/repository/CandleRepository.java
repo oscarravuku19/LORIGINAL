@@ -70,12 +70,12 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
     /** Broker sources that actually contain candles for an instrument/timeframe. */
     @Query("""
             SELECT new com.loriginal.lft.market.dto.CandleSourceResponse(
-                b.id, b.brokerName, b.brokerSymbol, COUNT(c), MAX(c.openTime))
+                b.id, b.brokerName, b.brokerSymbol, b.active, COUNT(c), MAX(c.openTime))
             FROM Candle c
             JOIN c.brokerInstrument b
             WHERE c.instrument.id = :instrumentId
               AND c.timeframe = :timeframe
-            GROUP BY b.id, b.brokerName, b.brokerSymbol
+            GROUP BY b.id, b.brokerName, b.brokerSymbol, b.active
             ORDER BY b.brokerName, b.brokerSymbol
             """)
     List<com.loriginal.lft.market.dto.CandleSourceResponse> findStoredSources(
