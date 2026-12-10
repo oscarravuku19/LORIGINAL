@@ -7,7 +7,7 @@ import { Empty, ErrorState, Loading } from '../../components/ui/States';
 import { Tag, trendTone, volatilityTone } from '../../components/ui/StatusBadge';
 import { DataTable } from '../../components/tables/DataTable';
 import { Watchlist } from '../../components/dashboard/Watchlist';
-import { useBrokerMappings, useClassifications, useInstruments, useMarketStatus, useSymbolDigits } from '../../hooks/queries';
+import { useBrokerMappings, useCandleSources, useClassifications, useInstruments, useMarketStatus, useSymbolDigits } from '../../hooks/queries';
 import { pythonEnabled } from '../../lib/http';
 import { formatNumber, formatPrice, formatUtc } from '../../utils/format';
 import { TERMINAL_TIMEFRAMES, type TerminalTimeframe } from '../market-terminal/brokerTime';
@@ -37,13 +37,23 @@ export default function MarketIntelligencePage() {
 
   const symbol = picked ?? instruments.data?.find((i) => i.symbol === 'EURUSD')?.symbol ?? instruments.data?.[0]?.symbol ?? '';
   const brokerMappings = useBrokerMappings(symbol);
-  const activeBrokerMappings = (brokerMappings.data ?? []).filter((m) => m.active);
-  // Persisted analysis is instrument-wide, not broker-scoped. Hide it unless the stored
-  // history has a single known source; MT5-direct history is not guaranteed to match it.
-  const analysisSourceSafe = source === 'stored' && !brokerMappings.isPending && activeBrokerMappings.length <= 1;
+  const candleSources = useCandleSources(symbol, tf);
   const selectedBroker = brokerMappings.data?.find(
     (m) => `${m.brokerName}::${m.brokerSymbol}` === selectedBrokerKey,
   ) ?? null;
+  const soleStoredSource = candleSources.data?.length === 1 ? candleSources.data[0] : null;
+  const selectedSourceMatches = !selectedBrokerKey || (
+    !!soleStoredSource
+    && soleStoredSource.brokerName === selectedBroker?.brokerName
+    && soleStoredSource.brokerSymbol === selectedBroker?.brokerSymbol
+  );
+  // Persisted analytics are instrument-wide. They are safe only when the selected
+  // timeframe has exactly one populated broker series and the chart uses that series.
+  const analysisSourceSafe = source === 'stored'
+    && !candleSources.isPending
+    && !candleSources.isError
+    && !!soleStoredSource
+    && selectedSourceMatches;
   const history = useHistory(symbol, tf, source, selectedBroker);
   const bars = useMemo(() => history.data?.bars ?? [], [history.data]);
   const [symbolDigits] = useSymbolDigits(symbol ? [symbol] : []);
@@ -180,9 +190,16 @@ export default function MarketIntelligencePage() {
 
       {!analysisSourceSafe && (
         <Notice tone="warn" title="Analysis overlays hidden" className="mt-3">
-          Stored indicators, classifications and strategy signals are instrument-wide rather than broker-specific.
-          They are hidden for MT5-direct history or when multiple active broker sources exist, to avoid displaying
-          analysis calculated from a different price feed. Price candles remain available.
+          {source === 'mt5'
+            ? 'MT5-direct history is not the stored analysis source. Switch to Stored (LFT DB) to view compatible analysis.'
+            : candleSources.isPending
+              ? 'Checking which broker supplied the stored candles…'
+              : candleSources.isError
+                ? 'Stored candle source could not be verified, so analysis is hidden.'
+                : !soleStoredSource
+                  ? 'No single populated broker candle source is available for this timeframe.'
+                  : 'The selected broker history does not match the only stored analysis source. Select the matching source.'}
+          {' '}Analysis remains hidden unless its candle source is unambiguous.
         </Notice>
       )}
 
