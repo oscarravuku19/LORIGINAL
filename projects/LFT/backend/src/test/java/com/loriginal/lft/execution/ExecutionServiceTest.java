@@ -393,7 +393,7 @@ class ExecutionServiceTest {
         when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10250", "1.10260"));
 
         assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
-                .hasMessageContaining("quote moved");
+                .hasMessageContaining("live entry");
         verifyNoInteractions(client);
     }
 
