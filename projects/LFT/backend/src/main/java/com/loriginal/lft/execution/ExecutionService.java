@@ -463,11 +463,12 @@ public class ExecutionService {
         }
         boolean javaReady = props.demoOrdersEnabled() && !props.token().isBlank() && !ks.engaged()
                 && Boolean.TRUE.equals(m.get("accountAllowed"));
-        // Fail closed: the HTTP direct-execution route is blocked until the reviewed confirmation flow ships.
-        m.put("confirmationFlowReady", false);
+        // The reviewed prepare/confirm workflow is implemented, but execution remains deliberately disabled
+        // until the full local integration is tested and the operator explicitly enables DEMO execution.
+        m.put("confirmationFlowReady", true);
         m.put("executionPossible", false);
         m.put("executionBlockedReason", javaReady
-                ? "Reviewed prepare/confirm workflow is not available yet."
+                ? "Reviewed confirmation is available, but order sending remains disabled by the safety hold."
                 : "Execution permissions, account checks, or kill-switch checks are not satisfied.");
         return m;
     }
