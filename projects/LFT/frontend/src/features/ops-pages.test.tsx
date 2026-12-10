@@ -303,6 +303,7 @@ describe('System Monitor and data health', () => {
     vi.mocked(mon.getSystemMonitor).mockResolvedValue({
       components: [{ name: 'python', status: 'DOWN', detail: 'connection refused', checkedAt: null }],
       scanner: null, lastSuccessfulScanAt: null, errors: ['scan failed'], warnings: [],
+      systemState: 'DEGRADED', tradingReady: false,
     });
     vi.mocked(mon.getDataHealth).mockResolvedValue([{ symbol: 'EURUSD', timeframe: 'H1', status: 'STALE', lastBarUtc: null, lastTickUtc: null, ageSeconds: 7200, message: 'no new bars' }]);
     renderUi(<OpsMonitor />);
