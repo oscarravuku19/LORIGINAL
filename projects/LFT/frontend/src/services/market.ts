@@ -78,7 +78,13 @@ export async function getBackfillJobs(): Promise<BackfillJobResponse[]> {
   return unwrap(await api.get<ApiEnvelope<BackfillJobResponse[]>>('/api/v1/market/backfill')) ?? [];
 }
 
-// ── Java: analysis (read endpoints only) ────────────────────────────────────
+// ── Java: analysis ──────────────────────────────────────────────────────────
+export async function computeAnalysis(symbol: string, timeframe: string): Promise<import('../types/api').AnalysisComputeResponse> {
+  return unwrap(await api.post<ApiEnvelope<import('../types/api').AnalysisComputeResponse>>(
+    '/api/v1/analysis/compute',
+    { symbol, timeframe, limit: 5000 },
+  ));
+}
 export async function getClassifications(symbol: string, timeframe: string, limit = 100): Promise<MarketClassificationResponse[]> {
   return (
     unwrap(
