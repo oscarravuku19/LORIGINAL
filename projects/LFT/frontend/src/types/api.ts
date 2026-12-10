@@ -147,6 +147,20 @@ export type TrendDirection = 'BULLISH' | 'BEARISH' | 'SIDEWAYS';
 export type TrendStrength = 'STRONG' | 'MODERATE' | 'WEAK';
 export type VolatilityRegime = 'HIGH' | 'MEDIUM' | 'LOW';
 
+export interface AnalysisComputeResponse {
+  symbol: string;
+  timeframe: string;
+  barsAnalysed: number;
+  indicatorsPersisted: number;
+  classificationsPersisted: number;
+  swingPointsPersisted: number;
+  srLevelsPersisted: number;
+  structureEventsPersisted: number;
+  fvgZonesPersisted: number;
+  liquidityZonesPersisted: number;
+  warnings: string[];
+}
+
 export interface MarketClassificationResponse {
   id: string;
   symbol: string;
