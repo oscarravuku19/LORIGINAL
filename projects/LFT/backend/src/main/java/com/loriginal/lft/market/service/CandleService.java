@@ -1,6 +1,7 @@
 package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.CandleResponse;
+import com.loriginal.lft.market.dto.CandleSourceResponse;
 import com.loriginal.lft.market.dto.IngestResult;
 import com.loriginal.lft.market.dto.PythonCandleDto;
 import com.loriginal.lft.market.dto.PythonMt5StatusDto;
@@ -150,6 +151,15 @@ public class CandleService {
                     + " contains both legacy and UTC-converted candles; refusing to return a mixed series.");
         }
         return candles.stream().map(CandleResponse::from).toList();
+    }
+
+    /** Lists the active broker series that have stored candles for this timeframe. */
+    @Transactional(readOnly = true)
+    public List<CandleSourceResponse> getStoredSources(String symbol, String timeframe) {
+        String tf = Timeframe.fromLabel(timeframe).getLabel();
+        var instrument = instrumentRepository.findBySymbol(symbol.toUpperCase())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown instrument: " + symbol));
+        return candleRepository.findStoredSources(instrument.getId(), tf);
     }
 
     // ── Ingestion ─────────────────────────────────────────────────────────────
