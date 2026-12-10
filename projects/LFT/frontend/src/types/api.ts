@@ -103,6 +103,7 @@ export interface CandleSourceResponse {
   brokerInstrumentId: string;
   brokerName: string;
   brokerSymbol: string;
+  active: boolean;
   candleCount: number;
   latestCandleTime: IsoInstant;
 }
