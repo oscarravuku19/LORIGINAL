@@ -9,8 +9,9 @@ import { ActionButton, ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Tag } from '../../components/ui/StatusBadge';
 import { DataTable } from '../../components/tables/DataTable';
 import { useBrokerDeals, useBrokerPositions, useCandidate, useCandidates, useExecutionStatus } from '../../hooks/ops';
-import { cancelCandidate, executeCandidate } from '../../services/candidates';
+import { cancelCandidate, confirmCandidate, prepareCandidate, type ExecutionPreviewView } from '../../services/candidates';
 import { formatPrice, formatUtc } from '../../utils/format';
+import { describeError } from '../../lib/errors';
 import { directionTone, formatMoney, formatRawServer, formatSigned, statusTone, toneOfPnl } from '../../utils/formatOps';
 import { CANDIDATE_STATES, type BrokerDealView, type BrokerPositionView, type CandidateDetailView, type CandidateView } from '../../types/ops';
 import { ExecutionBanner, executionEnabled } from './ExecutionBanner';
@@ -94,7 +95,35 @@ function CandidateDetailCard({ id, onClose }: { id: string | null; onClose: () =
   const exec = useExecutionStatus();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<'cancel' | 'execute' | null>(null);
+  const [preview, setPreview] = useState<ExecutionPreviewView | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [executionError, setExecutionError] = useState<string | null>(null);
+  const [executionMessage, setExecutionMessage] = useState<string | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ['candidates'] });
+  const openReview = async (candidateId: string) => {
+    setDialog('execute');
+    setPreview(null);
+    setExecutionError(null);
+    setExecutionMessage(null);
+    setPreparing(true);
+    try { setPreview(await prepareCandidate(candidateId)); }
+    catch (err) { setExecutionError(describeError(err)); }
+    finally { setPreparing(false); }
+  };
+  const closeReview = () => {
+    if (preparing || confirming) return;
+    setDialog(null); setPreview(null); setExecutionError(null); setExecutionMessage(null); refresh();
+  };
+  const confirmReview = async (candidateId: string) => {
+    if (!preview) return;
+    setConfirming(true); setExecutionError(null);
+    try {
+      const result = await confirmCandidate(candidateId, preview.confirmationToken);
+      setExecutionMessage(result.message); refresh();
+    } catch (err) { setExecutionError(describeError(err)); }
+    finally { setConfirming(false); }
+  };
 
   if (!id) {
     return (
@@ -122,7 +151,7 @@ function CandidateDetailCard({ id, onClose }: { id: string | null; onClose: () =
             <div className="flex flex-wrap gap-2">
               {CANCELLABLE.has(c.status) && <ActionButton onClick={() => setDialog('cancel')}>Cancel candidate</ActionButton>}
               {canExecute && c.status === 'RISK_APPROVED' && (
-                <ActionButton danger onClick={() => setDialog('execute')}>
+                <ActionButton danger onClick={() => void openReview(c.id)}>
                   Execute on demo account…
                 </ActionButton>
               )}
@@ -143,18 +172,41 @@ function CandidateDetailCard({ id, onClose }: { id: string | null; onClose: () =
                 refresh();
               }}
             />
-            <ConfirmDialog
-              open={dialog === 'execute'}
-              title="Send this candidate to the demo account?"
-              description={<>This asks the backend to execute {c.symbol} {c.direction} through the Risk Gateway on the configured DEMO account. The backend may still refuse.</>}
-              confirmLabel="Execute"
-              danger
-              onConfirm={async () => (await executeCandidate(c.id)).message}
-              onClose={() => {
-                setDialog(null);
-                refresh();
-              }}
-            />
+            {dialog === 'execute' && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 p-4">
+                <section role="dialog" aria-modal="true" aria-labelledby="execution-review-title" className="w-full max-w-lg rounded-md border border-ink-600 bg-ink-850 p-4 shadow-xl">
+                  <h2 id="execution-review-title" className="text-[15px] font-semibold text-ink-50">Review DEMO order</h2>
+                  <p className="mt-1 text-[12px] text-ink-300">Nothing is sent until you confirm. This preview is single-use and expires after 60 seconds.</p>
+                  {preparing && <p role="status" className="mt-4 text-[12px] text-ink-300">Checking live quote, account and fresh risk approval…</p>}
+                  {executionError && <p role="alert" className="mt-3 rounded-sm border border-down-500/40 p-2 text-[12px] text-down-400">{executionError}</p>}
+                  {preview && (
+                    <>
+                      <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 text-[12px]">
+                        <KeyValue k="Account" v={preview.account} />
+                        <KeyValue k="Mode" v={preview.accountMode} />
+                        <KeyValue k="Instrument" v={preview.symbol} />
+                        <KeyValue k="Side" v={preview.side} />
+                        <KeyValue k="Volume (lots)" v={preview.volume.toString()} mono />
+                        <KeyValue k="Approved entry" v={formatPrice(preview.approvedEntry)} mono />
+                        <KeyValue k="Live entry" v={formatPrice(preview.liveEntry)} mono />
+                        <KeyValue k="Stop-loss" v={formatPrice(preview.stopLoss)} mono />
+                        <KeyValue k="Take-profit" v={formatPrice(preview.takeProfit)} mono />
+                        <KeyValue k="Cash risk" v={preview.riskAmount.toFixed(2) + ' ' + preview.accountCurrency} mono />
+                        <KeyValue k="Risk %" v={preview.riskPercent.toFixed(3) + '%'} mono />
+                        <KeyValue k="Reward : risk" v={preview.rewardRisk.toFixed(2)} mono />
+                      </div>
+                      <p className="mt-3 text-[11px] text-warn-400">Review every value. If the quote or risk approval changes, confirmation is refused and a new preview is required.</p>
+                      <p className="mt-1 text-[11px] text-ink-400">Expires: {formatUtc(preview.expiresAt, true)}</p>
+                    </>
+                  )}
+                  {executionMessage && <p role="status" className="mt-3 text-[12px] text-up-400">{executionMessage}</p>}
+                  <div className="mt-4 flex justify-end gap-2">
+                    <button type="button" onClick={closeReview} disabled={preparing || confirming} className="rounded-sm border border-ink-600 px-3 py-1.5 text-[12px] text-ink-200 disabled:opacity-50">{executionMessage ? 'Close' : 'Cancel'}</button>
+                    {preview && !executionMessage && <button type="button" onClick={() => void confirmReview(c.id)} disabled={confirming || preparing} className="rounded-sm bg-down-500 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">{confirming ? 'Confirming…' : 'Confirm DEMO order'}</button>}
+                  </div>
+                </section>
+              </div>
+            )}
           </div>
         )}
       </QueryView>
