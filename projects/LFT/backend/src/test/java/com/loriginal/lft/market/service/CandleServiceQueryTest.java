@@ -1,6 +1,7 @@
 package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.CandleResponse;
+import com.loriginal.lft.market.dto.CandleSourceResponse;
 import com.loriginal.lft.market.entity.Candle;
 import com.loriginal.lft.market.entity.BrokerInstrument;
 import com.loriginal.lft.market.entity.Instrument;
@@ -153,5 +154,26 @@ class CandleServiceQueryTest {
 
         assertThatThrownBy(() -> service.getCandles("EURUSD", "H1", null, null, 500))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("mixed");
+    }
+
+    @Test
+    void storedSourceLookupReportsOnlyBrokerSeriesWithCandles() {
+        CandleSourceResponse source = new CandleSourceResponse(
+                brokerInstrument.getId(), "MyBroker", "EURUSDm", 5935L,
+                Instant.parse("2026-12-10T08:00:00Z"));
+        when(candles.findStoredSources(inst.getId(), "H1")).thenReturn(List.of(source));
+
+        assertThat(service.getStoredSources("EURUSD", "H1"))
+                .containsExactly(source);
+    }
+
+    @Test
+    void storedSourceLookupNormalizesTimeframeAndRejectsUnknownInstrument() {
+        when(candles.findStoredSources(inst.getId(), "H1")).thenReturn(List.of());
+
+        assertThat(service.getStoredSources("eurusd", "h1")).isEmpty();
+        assertThatThrownBy(() -> service.getStoredSources("UNKNOWN", "H1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown instrument");
     }
 }
