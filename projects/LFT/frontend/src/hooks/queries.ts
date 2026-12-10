@@ -11,6 +11,7 @@ export const qk = {
   instruments: ['market', 'instruments'] as const,
   backfill: ['market', 'backfill'] as const,
   brokerMappings: (s: string) => ['market', 'broker-mappings', s] as const,
+  candleSources: (s: string, tf: string) => ['market', 'candle-sources', s, tf] as const,
   candles: (s: string, tf: string, limit: number) => ['market', 'candles', s, tf, limit] as const,
   classifications: (s: string, tf: string, limit: number) => ['analysis', 'classifications', s, tf, limit] as const,
   indicator: (s: string, tf: string, name: string, period: number, from?: string) =>
@@ -39,6 +40,15 @@ export function useMarketStatus() {
 
 export function useInstruments() {
   return useQuery({ queryKey: qk.instruments, queryFn: m.getInstruments, staleTime: refreshIntervals.instruments });
+}
+
+export function useCandleSources(symbol: string, timeframe: string) {
+  return useQuery({
+    queryKey: qk.candleSources(symbol, timeframe),
+    queryFn: () => m.getCandleSources(symbol, timeframe),
+    enabled: !!symbol && !!timeframe,
+    staleTime: refreshIntervals.instruments,
+  });
 }
 
 export function useBrokerMappings(symbol: string) {
