@@ -146,8 +146,9 @@ public class ExecutionService {
         PreparedOrder current = preflight(candidateId);
         RiskDecision d = current.pre().decision();
         ExecutionAuthorization a = current.authorization();
+        // A fresh PRE_EXECUTION decision receives a new database ID; compare the reviewed decision values,
+        // not its generated row ID. The new decision ID is retained for the execution audit.
         boolean same = ticket.account().equals(current.accountKey())
-                && ticket.riskDecisionId().equals(current.pre().riskDecisionId())
                 && ticket.symbol().equals(a.symbol()) && ticket.side() == a.side()
                 && same(ticket.volume(), a.volume()) && same(ticket.entry(), a.entry())
                 && same(ticket.liveEntry(), a.liveEntry()) && same(ticket.stopLoss(), a.stopLoss())
