@@ -75,7 +75,6 @@ public interface CandleRepository extends JpaRepository<Candle, UUID> {
             JOIN c.brokerInstrument b
             WHERE c.instrument.id = :instrumentId
               AND c.timeframe = :timeframe
-              AND b.active = true
             GROUP BY b.id, b.brokerName, b.brokerSymbol
             ORDER BY b.brokerName, b.brokerSymbol
             """)
