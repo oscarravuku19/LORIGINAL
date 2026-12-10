@@ -5,16 +5,37 @@
 param([switch]$IncludePostgres)
 . (Join-Path $PSScriptRoot 'lft-common.ps1')
 
+# Return descendants in leaf-first order so nested PowerShell/Maven/npm wrappers
+# cannot leave Java, Node or Uvicorn running after their parent shell is stopped.
+function Get-DescendantProcessIds([int]$ParentId, [object[]]$Snapshot) {
+    $children = @($Snapshot | Where-Object { [int]$_.ParentProcessId -eq $ParentId })
+    foreach ($child in $children) {
+        Get-DescendantProcessIds -ParentId ([int]$child.ProcessId) -Snapshot $Snapshot
+        [int]$child.ProcessId
+    }
+}
+
 foreach ($name in 'backend', 'python', 'frontend') {
     $f = Join-Path $RunDir "$name.pid"
     $id = 0
     if (Test-Path $f) { [int]::TryParse((Get-Content $f -ErrorAction SilentlyContinue).Trim(), [ref]$id) | Out-Null }
     if ($id -gt 0 -and (Get-Process -Id $id -ErrorAction SilentlyContinue)) {
-        # the recorded pid is the wrapper shell; stop its children (java/node/uvicorn) first
-        Get-CimInstance Win32_Process -Filter "ParentProcessId = $id" -ErrorAction SilentlyContinue |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        $stoppedChildren = 0
+        # Refresh the process snapshot to catch nested wrappers and descendants spawned during shutdown.
+        for ($pass = 0; $pass -lt 5; $pass++) {
+            $snapshot = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+            $descendants = @(Get-DescendantProcessIds -ParentId $id -Snapshot $snapshot)
+            if ($descendants.Count -eq 0) { break }
+            foreach ($childId in $descendants) {
+                if (Get-Process -Id $childId -ErrorAction SilentlyContinue) {
+                    Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue
+                    $stoppedChildren++
+                }
+            }
+            Start-Sleep -Milliseconds 200
+        }
         Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-        Write-Component $name 'STOPPED' "pid $id stopped"
+        Write-Component $name 'STOPPED' "pid $id and $stoppedChildren descendant process(es) stopped"
     } else {
         Write-Component $name 'UNAVAILABLE' 'no recorded running instance'
     }

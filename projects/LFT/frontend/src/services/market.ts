@@ -3,6 +3,7 @@ import type {
   ActuatorHealth,
   ApiEnvelope,
   BackfillJobResponse,
+  BrokerInstrumentResponse,
   CandleResponse,
   IndicatorResultResponse,
   InstrumentResponse,
@@ -13,12 +14,15 @@ import type {
   PythonCandle,
   PythonTick,
   SupportResistanceLevelResponse,
+  StructureEventResponse,
+  FairValueGapResponse,
+  LiquidityZoneResponse,
   SwingPointResponse,
   SystemHealth,
 } from '../types/api';
 
-// All functions below are GET-only. No mutation endpoints (ingest, sync, compute,
-// backfill start/resume/cancel) are wired into the frontend in Phase 1.
+// Market data reads are GET-only. Analysis computation is an explicit user action;
+// candle ingestion, instrument sync and backfill controls remain unwired.
 
 const enc = encodeURIComponent;
 
@@ -42,11 +46,29 @@ export async function getInstruments(): Promise<InstrumentResponse[]> {
   return unwrap(await api.get<ApiEnvelope<InstrumentResponse[]>>('/api/v1/market/instruments')) ?? [];
 }
 
-export async function getCandles(symbol: string, timeframe: string, limit = 300): Promise<CandleResponse[]> {
+export async function getBrokerMappings(symbol: string): Promise<BrokerInstrumentResponse[]> {
+  return unwrap(await api.get<ApiEnvelope<BrokerInstrumentResponse[]>>(
+    `/api/v1/market/instruments/${enc(symbol)}/mappings`,
+  )) ?? [];
+}
+
+export async function getCandleSources(symbol: string, timeframe: string): Promise<import('../types/api').CandleSourceResponse[]> {
+  return unwrap(await api.get<ApiEnvelope<import('../types/api').CandleSourceResponse[]>>(
+    `/api/v1/market/candles/${enc(symbol)}/sources`,
+    { params: { timeframe } },
+  )) ?? [];
+}
+
+export async function getCandles(
+  symbol: string,
+  timeframe: string,
+  limit = 300,
+  broker?: { brokerName: string; brokerSymbol: string } | null,
+): Promise<CandleResponse[]> {
   return (
     unwrap(
       await api.get<ApiEnvelope<CandleResponse[]>>(`/api/v1/market/candles/${enc(symbol)}`, {
-        params: { timeframe, limit },
+        params: { timeframe, limit, ...(broker ?? {}) },
       }),
     ) ?? []
   );
@@ -56,7 +78,13 @@ export async function getBackfillJobs(): Promise<BackfillJobResponse[]> {
   return unwrap(await api.get<ApiEnvelope<BackfillJobResponse[]>>('/api/v1/market/backfill')) ?? [];
 }
 
-// ── Java: analysis (read endpoints only) ────────────────────────────────────
+// ── Java: analysis ──────────────────────────────────────────────────────────
+export async function computeAnalysis(symbol: string, timeframe: string): Promise<import('../types/api').AnalysisComputeResponse> {
+  return unwrap(await api.post<ApiEnvelope<import('../types/api').AnalysisComputeResponse>>(
+    '/api/v1/analysis/compute',
+    { symbol, timeframe, limit: 5000 },
+  ));
+}
 export async function getClassifications(symbol: string, timeframe: string, limit = 100): Promise<MarketClassificationResponse[]> {
   return (
     unwrap(
@@ -91,6 +119,38 @@ export async function getSwings(symbol: string, timeframe: string, from?: string
       }),
     ) ?? []
   );
+}
+
+export async function getStructureEvents(symbol: string, timeframe: string, from?: string): Promise<StructureEventResponse[]> {
+  return (
+    unwrap(
+      await api.get<ApiEnvelope<StructureEventResponse[]>>(`/api/v1/analysis/${enc(symbol)}/structure-events`, {
+        params: { timeframe, ...(from ? { from } : {}) },
+      }),
+    ) ?? []
+  );
+}
+
+export async function getFairValueGaps(
+  symbol: string,
+  timeframe: string,
+  from?: string,
+): Promise<FairValueGapResponse[]> {
+  return (
+    unwrap(
+      await api.get<ApiEnvelope<FairValueGapResponse[]>>(
+        `/api/v1/analysis/${enc(symbol)}/fvg-zones`,
+        { params: { timeframe, ...(from ? { from } : {}) } },
+      ),
+    ) ?? []
+  );
+}
+
+export async function getLiquidityZones(symbol: string, timeframe: string, from?: string): Promise<LiquidityZoneResponse[]> {
+  return unwrap(await api.get<ApiEnvelope<LiquidityZoneResponse[]>>(
+    `/api/v1/analysis/${enc(symbol)}/liquidity-zones`,
+    { params: { timeframe, ...(from ? { from } : {}) } },
+  )) ?? [];
 }
 
 export async function getSupportResistance(symbol: string, timeframe: string): Promise<SupportResistanceLevelResponse[]> {

@@ -1,6 +1,8 @@
 package com.loriginal.lft.backtest;
 
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonHistoricalSpreadDto;
+import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import com.loriginal.lft.market.service.MarketDataClient;
 import com.loriginal.lft.market.service.MarketDataException;
 import com.loriginal.lft.market.time.BrokerTimeConverter;
@@ -14,6 +16,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
 /**
  * Reads MT5 history through the existing S2 Python contract ({@link MarketDataClient#getCandlesByServerTime}),
@@ -51,6 +55,20 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
 
     @Override
     public HistoricalSeries load(String symbol, String timeframe, Instant fromUtc, Instant toUtc) {
+        // Resolve timestamp semantics from the connected terminal identity. A user-defined
+        // broker mapping is not proof of the MT5 server's clock. Fail closed when unavailable.
+        BrokerTimeConverter activeConverter;
+        try {
+            PythonMt5StatusDto status = client.getMt5Status()
+                    .filter(PythonMt5StatusDto::connected)
+                    .orElseThrow(() -> new BacktestDataException(
+                            "MT5 status is unavailable or disconnected; refusing historical timestamp conversion."));
+            activeConverter = BrokerTimeConverter.forServer(status.server());
+        } catch (BacktestDataException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new BacktestDataException("Unable to resolve MT5 broker time rule: " + e.getMessage(), e);
+        }
         Long tfSeconds = LiveMarketSnapshotProvider.TF_SECONDS.get(timeframe);
         if (tfSeconds == null) {
             throw new BacktestDataException("timeframe " + timeframe + " is not supported (" + LiveMarketSnapshotProvider.TF_SECONDS.keySet() + ")");
@@ -58,8 +76,8 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
         if (!fromUtc.isBefore(toUtc)) {
             throw new BacktestDataException("empty window for " + symbol + " " + timeframe + ": " + fromUtc + " .. " + toUtc);
         }
-        long serverFrom = converter.toServerWallSeconds(fromUtc);
-        long serverTo = converter.toServerWallSeconds(toUtc);
+        long serverFrom = activeConverter.toServerWallSeconds(fromUtc);
+        long serverTo = activeConverter.toServerWallSeconds(toUtc);
         Instant now = clock.instant();
         Instant effectiveEnd = toUtc.isBefore(now) ? toUtc : now;
 
@@ -97,7 +115,7 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
                 }
                 Instant open;
                 try {
-                    open = converter.toUtc(raw);
+                    open = activeConverter.toUtc(raw);
                 } catch (BrokerTimeException e) {
                     throw new BacktestDataException("DST conversion refused for " + symbol + " " + timeframe + " bar raw " + raw
                             + ": " + e.getMessage(), e);
@@ -116,6 +134,53 @@ public class MarketDataHistoricalBarSource implements HistoricalBarSource {
             }
             cursor = lastRaw + 1;
         }
-        return new HistoricalSeries(symbol, timeframe, bars, spreads, dropped, pages);
+        List<PythonHistoricalSpreadDto> spreadRows;
+        try {
+            spreadRows = client.getHistoricalSpreads(symbol, timeframe, serverFrom, serverTo);
+        } catch (MarketDataException e) {
+            throw new BacktestDataException("historical tick-spread service error for " + symbol + " " + timeframe
+                    + " (server_from=" + serverFrom + ", server_to=" + serverTo + "): " + e.getMessage(), e);
+        }
+        Map<Long, PythonHistoricalSpreadDto> byBarOpen = new HashMap<>();
+        for (PythonHistoricalSpreadDto row : spreadRows) {
+            if (row.barOpenRaw() == null || row.firstTickTimeMsc() == null || row.firstTickSpreadPoints() == null) {
+                throw new BacktestDataException("incomplete first-tick spread row for " + symbol + " " + timeframe);
+            }
+            if (row.firstTickSpreadPoints() < 0) {
+                throw new BacktestDataException("negative first-tick spread for " + symbol + " " + timeframe
+                        + " bar raw " + row.barOpenRaw());
+            }
+            long firstTickSeconds = Math.floorDiv(row.firstTickTimeMsc(), 1000L);
+            if (firstTickSeconds < row.barOpenRaw()) {
+                throw new BacktestDataException("first tick precedes its bar for " + symbol + " " + timeframe
+                        + " bar raw " + row.barOpenRaw());
+            }
+            if (byBarOpen.putIfAbsent(row.barOpenRaw(), row) != null) {
+                throw new BacktestDataException("duplicate historical tick-spread row for " + symbol + " " + timeframe
+                        + " bar raw " + row.barOpenRaw());
+            }
+        }
+
+        List<Instant> firstTickTimes = new ArrayList<>(bars.size());
+        List<Integer> firstTickSpreads = new ArrayList<>(bars.size());
+        for (Bar bar : bars) {
+            PythonHistoricalSpreadDto row = byBarOpen.get(bar.serverTimeRaw());
+            if (row == null) {
+                firstTickTimes.add(null);
+                firstTickSpreads.add(null);
+                continue;
+            }
+            long millis = row.firstTickTimeMsc();
+            long seconds = Math.floorDiv(millis, 1000L);
+            long remainderMillis = Math.floorMod(millis, 1000L);
+            try {
+                firstTickTimes.add(activeConverter.toUtc(seconds).plusMillis(remainderMillis));
+            } catch (BrokerTimeException e) {
+                throw new BacktestDataException("DST conversion refused for first tick of " + symbol + " " + timeframe
+                        + " bar raw " + row.barOpenRaw() + ": " + e.getMessage(), e);
+            }
+            firstTickSpreads.add(row.firstTickSpreadPoints());
+        }
+        return new HistoricalSeries(symbol, timeframe, bars, spreads, firstTickTimes, firstTickSpreads, dropped, pages);
     }
 }

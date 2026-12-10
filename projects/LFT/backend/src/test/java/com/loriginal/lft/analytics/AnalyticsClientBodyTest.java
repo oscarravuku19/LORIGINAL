@@ -33,7 +33,13 @@ class AnalyticsClientBodyTest {
     private static final String STUB_OK_RESPONSE = """
             {"symbol":"EURUSD","timeframe":"H1","bars_analysed":2,
              "indicators":[],"swing_points":[],"sr_levels":[],
-             "classifications":[],"insufficient_data_warnings":[]}
+             "classifications":[],
+             "structure_events":[{"event_type":"BOS","direction":"BULLISH",
+               "level_price":1.08600000,"pivot_time":"2026-11-01T00:00:00Z",
+               "confirmation_time":"2026-11-01T02:00:00Z",
+               "break_time":"2026-11-01T03:00:00Z","close_price":1.08620000,
+               "description":"Bullish break of confirmed swing high"}],
+             "insufficient_data_warnings":[]}
             """;
 
     private HttpServer server;
@@ -123,6 +129,14 @@ class AnalyticsClientBodyTest {
         // Response parsed
         assertTrue(response.isPresent());
         assertEquals("EURUSD", response.get().symbol());
+        assertNotNull(response.get().structureEvents());
+        assertEquals(1, response.get().structureEvents().size());
+        assertEquals("BOS", response.get().structureEvents().get(0).eventType());
+        assertEquals("BULLISH", response.get().structureEvents().get(0).direction());
+        assertEquals(new BigDecimal("1.08600000"),
+                response.get().structureEvents().get(0).levelPrice());
+        assertEquals(Instant.parse("2026-11-01T03:00:00Z"),
+                response.get().structureEvents().get(0).breakTime());
     }
 
     /**

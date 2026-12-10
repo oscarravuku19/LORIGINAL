@@ -44,7 +44,8 @@ class SymbolSpecResponse(BaseModel):
     freeze_level: int | None = None
     spread_points: int | None = None
     trade_mode: str | None = None  # DISABLED|LONGONLY|SHORTONLY|CLOSEONLY|FULL
-    filling_mode: str | None = None  # symbol filling flags: FOK, IOC, FOK|IOC or NONE
+    filling_mode: str | None = None  # human-readable flags: FOK, IOC, FOK|IOC or NONE
+    filling_mode_flags: int | None = None  # raw MT5 SYMBOL_FILLING_MODE bit flags for typed Java clients
     bid: Decimal | None = None
     ask: Decimal | None = None
     tick_time_msc: int | None = None

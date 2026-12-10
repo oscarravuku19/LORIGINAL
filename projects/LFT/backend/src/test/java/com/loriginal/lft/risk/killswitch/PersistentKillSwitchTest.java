@@ -49,7 +49,7 @@ class PersistentKillSwitchTest {
 
     @Test
     void unreadableStateMeansEngaged() {
-        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
+        when(jdbc.query(anyString(), any(RowMapper.class)))
                 .thenThrow(new RuntimeException("db down"));
         KillSwitch.State s = ks.state();
         assertThat(s.engaged()).isTrue();

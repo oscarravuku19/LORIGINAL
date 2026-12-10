@@ -1,8 +1,10 @@
 package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.CandleResponse;
+import com.loriginal.lft.market.dto.CandleSourceResponse;
 import com.loriginal.lft.market.dto.IngestResult;
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import com.loriginal.lft.market.entity.BrokerInstrument;
 import com.loriginal.lft.market.entity.Candle;
 import com.loriginal.lft.market.entity.MarketDataSync;
@@ -105,17 +107,29 @@ public class CandleService {
     @Transactional(readOnly = true)
     public List<CandleResponse> getCandles(
             String symbol, String timeframe, Instant from, Instant to, int limit) {
+        return getCandles(symbol, timeframe, null, null, from, to, limit);
+    }
 
+    @Transactional(readOnly = true)
+    public List<CandleResponse> getCandles(
+            String symbol, String timeframe, String brokerName, String brokerSymbol,
+            Instant from, Instant to, int limit) {
+
+        if ((brokerName == null) != (brokerSymbol == null)) {
+            throw new IllegalArgumentException("brokerName and brokerSymbol must be supplied together.");
+        }
         String tf = Timeframe.fromLabel(timeframe).getLabel();
         int effectiveLimit = Math.min(limit <= 0 ? DEFAULT_LIMIT : limit, MAX_LIMIT);
 
         var instrument = instrumentRepository.findBySymbol(symbol.toUpperCase())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown instrument: " + symbol));
 
-        if ((from != null || to != null) && hasLegacyRows(instrument.getId(), tf)) {
-            throw new LegacyTimeSeriesException(symbol.toUpperCase() + " " + tf
-                    + " is stored in legacy broker server wall-clock time; UTC from/to filters are"
-                    + " unavailable until the S5 correction. Omit from/to to get the latest candles.");
+        BrokerInstrument brokerInstrument = resolveCandleSource(
+                instrument.getId(), symbol, brokerName, brokerSymbol, tf);
+        if ((from != null || to != null) && hasLegacyRows(brokerInstrument.getId(), tf)) {
+            throw new LegacyTimeSeriesException(symbol.toUpperCase() + " " + tf + " from "
+                    + brokerInstrument.getBrokerName() + "/" + brokerInstrument.getBrokerSymbol()
+                    + " is stored in legacy broker server wall-clock time; UTC from/to filters are unavailable.");
         }
 
         Instant effectiveTo = to != null ? to : clock.instant();
@@ -123,12 +137,12 @@ public class CandleService {
 
         List<Candle> candles;
         if (from != null) {
-            candles = candleRepository.findByInstrumentTimeframeAndRange(
-                    instrument.getId(), tf, from, effectiveTo, page);
+            candles = candleRepository.findByBrokerInstrumentTimeframeAndRange(
+                    brokerInstrument.getId(), tf, from, effectiveTo, page);
         } else {
             // No from: fetch most-recent N (newest first) then reverse to chronological
-            candles = candleRepository.findLatestByInstrumentAndTimeframe(
-                    instrument.getId(), tf, page).reversed();
+            candles = candleRepository.findLatestByBrokerInstrumentAndTimeframe(
+                    brokerInstrument.getId(), tf, page).reversed();
         }
 
         long statuses = candles.stream().map(Candle::getTimeStatus).distinct().count();
@@ -137,6 +151,15 @@ public class CandleService {
                     + " contains both legacy and UTC-converted candles; refusing to return a mixed series.");
         }
         return candles.stream().map(CandleResponse::from).toList();
+    }
+
+    /** Lists the active broker series that have stored candles for this timeframe. */
+    @Transactional(readOnly = true)
+    public List<CandleSourceResponse> getStoredSources(String symbol, String timeframe) {
+        String tf = Timeframe.fromLabel(timeframe).getLabel();
+        var instrument = instrumentRepository.findBySymbol(symbol.toUpperCase())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown instrument: " + symbol));
+        return candleRepository.findStoredSources(instrument.getId(), tf);
     }
 
     // ── Ingestion ─────────────────────────────────────────────────────────────
@@ -173,7 +196,7 @@ public class CandleService {
     @Transactional(readOnly = true)
     public void assertWritable(BrokerInstrument bi, String timeframe) {
         String tf = Timeframe.fromLabel(timeframe).getLabel();
-        if (hasLegacyRows(bi.getInstrument().getId(), tf)) {
+        if (hasLegacyRows(bi.getId(), tf)) {
             throw new LegacyTimeSeriesException(bi.getInstrument().getSymbol() + " " + tf
                     + " holds legacy broker wall-clock candles. Writing UTC-converted candles would mix"
                     + " timestamp conventions; ingestion and backfill for this series are blocked until S5.");
@@ -181,6 +204,51 @@ public class CandleService {
     }
 
     // ── Internal ──────────────────────────────────────────────────────────────
+
+    private BrokerInstrument resolveCandleSource(
+            UUID instrumentId, String symbol, String brokerName, String brokerSymbol, String timeframe) {
+        if (brokerName != null) {
+            return brokerInstrumentRepository.findByBrokerNameAndBrokerSymbol(brokerName, brokerSymbol)
+                    .filter(bi -> bi.isActive() && bi.getInstrument().getId().equals(instrumentId))
+                    .orElseThrow(() -> new IllegalArgumentException("No active broker mapping for "
+                            + symbol + " with brokerName='" + brokerName + "' and brokerSymbol='"
+                            + brokerSymbol + "'."));
+        }
+
+        List<BrokerInstrument> mappings = brokerInstrumentRepository.findByInstrumentIdAndActiveTrue(instrumentId);
+        if (mappings.isEmpty()) {
+            throw new IllegalArgumentException("No active broker mapping exists for " + symbol + ".");
+        }
+        List<BrokerInstrument> populated = mappings.stream()
+                .filter(bi -> candleRepository.countByBrokerInstrumentIdAndTimeframe(bi.getId(), timeframe) > 0)
+                .toList();
+        if (populated.size() == 1) return populated.getFirst();
+        if (populated.isEmpty() && mappings.size() == 1) return mappings.getFirst();
+        throw new IllegalStateException("Multiple broker candle sources exist for " + symbol
+                + ". Specify both brokerName and brokerSymbol to select one source.");
+    }
+
+    private void assertCompatibleTimeRule(
+            BrokerInstrument bi, String timeframe, BrokerTimeConverter activeConverter) {
+        if (candleRepository.existsByBrokerInstrumentIdAndTimeframeAndTzRuleIdNot(
+                bi.getId(), timeframe, activeConverter.ruleId())) {
+            throw new IllegalStateException("Refusing to mix timestamp rules for "
+                    + bi.getInstrument().getSymbol() + " " + timeframe + ". Existing candles use a "
+                    + "different broker time rule; broker-specific candle storage/query separation "
+                    + "is required before ingesting " + activeConverter.ruleId() + ".");
+        }
+    }
+
+    private BrokerTimeConverter converterForConnectedServer() {
+        PythonMt5StatusDto status = marketDataClient.getMt5Status()
+                .filter(PythonMt5StatusDto::connected)
+                .orElseThrow(() -> new IllegalStateException(
+                        "MT5 status is unavailable or disconnected; refusing candle timestamp conversion."));
+        BrokerTimeConverter selected = BrokerTimeConverter.forServer(status.server());
+        // Reuse the configured bean when it is the selected rule (MetaQuotes-Demo).
+        return selected.ruleId().equals(converter.ruleId()) ? converter : selected;
+    }
+
 
     private IngestResult ingest(String brokerName, String brokerSymbol, String timeframe,
                                 Instant from, Instant to, int pageLimit, boolean exhaustWindow) {
@@ -200,11 +268,16 @@ public class CandleService {
 
         assertWritable(bi, tf);
 
+        // Resolve the rule from the connected terminal identity, never from the user-defined
+        // brokerName mapping. Unknown or disconnected terminals fail closed.
+        BrokerTimeConverter activeConverter = converterForConnectedServer();
+        assertCompatibleTimeRule(bi, tf, activeConverter);
+
         // ── Step 1: request bounds in raw broker server time (C2, D13) ────────
         Long serverFrom;
-        Long serverTo = to != null ? converter.toServerWallSeconds(to) : null;
+        Long serverTo = to != null ? activeConverter.toServerWallSeconds(to) : null;
         if (from != null) {
-            serverFrom = converter.toServerWallSeconds(from);
+            serverFrom = activeConverter.toServerWallSeconds(from);
         } else {
             serverFrom = candleRepository.findMaxServerTimeRaw(bi.getId(), tf).map(r -> r + 1).orElse(null);
             log.debug("Incremental ingestion {} {}: server_from={}", brokerSymbol, tf, serverFrom);
@@ -222,7 +295,7 @@ public class CandleService {
         List<BrokerBar> completed = new ArrayList<>();
         int skippedCurrent = 0;
         for (PythonCandleDto dto : raw) {
-            BrokerTimestamp ts = converter.convert(dto.serverTimeRaw()); // throws on DST gap/overlap
+            BrokerTimestamp ts = activeConverter.convert(dto.serverTimeRaw()); // throws on DST gap/overlap
             if ((from != null && ts.utc().isBefore(from)) || (to != null && !ts.utc().isBefore(to))) {
                 throw new IllegalStateException("Boundary invariant violated: raw " + dto.serverTimeRaw()
                         + " -> " + ts.utc() + " is outside the UTC window [" + from + ", " + to + ").");
@@ -399,9 +472,9 @@ public class CandleService {
                 && Objects.equals(s.getSpread(), d.spread());
     }
 
-    private boolean hasLegacyRows(UUID instrumentId, String tf) {
-        return candleRepository.existsByInstrumentIdAndTimeframeAndTimeStatus(
-                instrumentId, tf, TimeStatus.LEGACY_SERVER_WALL);
+    private boolean hasLegacyRows(UUID brokerInstrumentId, String tf) {
+        return candleRepository.existsByBrokerInstrumentIdAndTimeframeAndTimeStatus(
+                brokerInstrumentId, tf, TimeStatus.LEGACY_SERVER_WALL);
     }
 
     private void updateSyncRecord(BrokerInstrument bi, String timeframe, int candlesSynced) {

@@ -10,6 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -40,9 +41,37 @@ public class ExecutionController {
                 ? "Demo execution possible." : "Demo execution DISABLED or blocked.", s));
     }
 
+    /** Direct execution is intentionally disabled until the prepare/review/confirm workflow is available. */
     @PostMapping("/candidates/{id}/execute")
     public ResponseEntity<ApiResponse<ExecutionOutcome>> execute(@PathVariable UUID id, Authentication auth) {
-        return run(() -> execution.execute(id, auth != null ? auth.getName() : "unknown"));
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(
+                "Direct execution is disabled. A reviewed, short-lived execution preview and explicit confirmation are required."));
+    }
+
+    public record ConfirmRequest(String confirmationToken) {
+    }
+
+    @PostMapping("/candidates/{id}/prepare")
+    public ResponseEntity<ApiResponse<ExecutionService.ExecutionPreview>> prepare(@PathVariable UUID id, Authentication auth) {
+        try {
+            ExecutionService.ExecutionPreview preview = execution.prepare(id, auth != null ? auth.getName() : "unknown");
+            return ResponseEntity.ok(ApiResponse.success("Review the exact DEMO order details. The preview expires in 60 seconds.", preview));
+        } catch (ExecutionRefusedException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(e.getMessage()));
+        } catch (RuntimeException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/candidates/{id}/confirm")
+    public ResponseEntity<ApiResponse<ExecutionOutcome>> confirm(@PathVariable UUID id, @RequestBody ConfirmRequest request,
+                                                                  Authentication auth) {
+        return run(() -> execution.confirm(id, request == null ? null : request.confirmationToken(),
+                auth != null ? auth.getName() : "unknown"));
     }
 
     @PostMapping("/candidates/{id}/resolve")

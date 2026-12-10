@@ -32,4 +32,9 @@ def compute_analysis(request: AnalysisRequest) -> AnalysisResponse:
             detail="bars array must not be empty.",
         )
 
+    import logging
+    logging.getLogger(__name__).warning(
+        "Analysis endpoint invoked: symbol=%s timeframe=%s bars=%d",
+        request.symbol, request.timeframe, len(request.bars),
+    )
     return analyse(request)

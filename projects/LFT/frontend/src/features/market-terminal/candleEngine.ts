@@ -2,7 +2,7 @@ import { barOpenTime, isBarAligned, type BrokerWallSeconds, type TerminalTimefra
 
 export type BarSource = 'stored' | 'mt5' | 'ticks';
 
-/** One OHLC bar in the broker wall-clock domain. In-memory only; never persisted by the frontend. */
+/** One chart OHLC bar. Its time basis follows source: stored = UTC-normalized; mt5/ticks = raw broker time. In-memory only; never persisted by the frontend. */
 export interface Bar {
   time: BrokerWallSeconds;
   open: number;

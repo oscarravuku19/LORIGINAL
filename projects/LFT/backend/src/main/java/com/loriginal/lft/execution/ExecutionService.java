@@ -84,17 +84,98 @@ public class ExecutionService {
                                    List<String> notes) {
     }
 
+    private static final Duration PREVIEW_TTL = Duration.ofSeconds(60);
+    private static final int MAX_PENDING_PREVIEWS = 1000;
+    private final java.util.concurrent.ConcurrentMap<String, PreviewTicket> pendingPreviews = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Exact, short-lived order preview. The token is single-use and bound to the authenticated actor. */
+    public record ExecutionPreview(String confirmationToken, Instant expiresAt, String account, String accountMode,
+                                   String accountCurrency, String symbol, String side, BigDecimal volume,
+                                   BigDecimal approvedEntry, BigDecimal liveEntry, BigDecimal stopLoss,
+                                   BigDecimal takeProfit, BigDecimal riskAmount, BigDecimal riskPercent,
+                                   BigDecimal rewardRisk, UUID riskDecisionId) {
+    }
+
+    private record PreviewTicket(UUID candidateId, String actor, Instant expiresAt, String account,
+                                 UUID riskDecisionId, String symbol, TradeIntent.Side side, BigDecimal volume,
+                                 BigDecimal entry, BigDecimal liveEntry, BigDecimal stopLoss, BigDecimal takeProfit,
+                                 BigDecimal riskAmount, BigDecimal riskPercent, BigDecimal rewardRisk, String currency) {
+    }
+
+    private record PreparedOrder(TradeCandidate candidate, BrokerAccount account, String accountKey,
+                                 PreExecutionRisk pre, ExecutionAuthorization authorization) {
+    }
+
+    /** Creates a preview only; it does not record an execution request, transition the candidate or contact Python. */
+    public ExecutionPreview prepare(UUID candidateId, String actor) {
+        PreparedOrder prepared = preflight(candidateId);
+        RiskDecision d = prepared.pre().decision();
+        if (d.riskAmount() == null || d.riskAmount().signum() <= 0 || d.riskPercent() == null
+                || d.riskPercent().signum() <= 0 || d.rewardRisk() == null || d.rewardRisk().signum() <= 0
+                || d.accountCurrency() == null || d.accountCurrency().isBlank()) {
+            throw new ExecutionRefusedException("Risk approval is missing a positive cash risk, risk percentage, reward:risk or account currency. No preview was created.");
+        }
+        Instant now = clock.instant();
+        pendingPreviews.entrySet().removeIf(e -> !now.isBefore(e.getValue().expiresAt()));
+        if (pendingPreviews.size() >= MAX_PENDING_PREVIEWS) {
+            throw new ExecutionRefusedException("Too many pending execution previews. Try again shortly.");
+        }
+        String token = UUID.randomUUID().toString();
+        ExecutionAuthorization a = prepared.authorization();
+        PreviewTicket ticket = new PreviewTicket(candidateId, actor, now.plus(PREVIEW_TTL), prepared.accountKey(),
+                prepared.pre().riskDecisionId(), a.symbol(), a.side(), a.volume(), a.entry(), a.liveEntry(),
+                a.stopLoss(), a.takeProfit(), d.riskAmount(), d.riskPercent(), d.rewardRisk(), d.accountCurrency());
+        pendingPreviews.put(token, ticket);
+        return new ExecutionPreview(token, ticket.expiresAt(), ticket.account(), prepared.account().tradeMode(),
+                ticket.currency(), ticket.symbol(), ticket.side().name(), ticket.volume(), ticket.entry(), ticket.liveEntry(),
+                ticket.stopLoss(), ticket.takeProfit(), ticket.riskAmount(), ticket.riskPercent(), ticket.rewardRisk(),
+                ticket.riskDecisionId());
+    }
+
+    /** Consumes the preview once, revalidates every reviewed value, then sends only that validated order. */
+    public ExecutionOutcome confirm(UUID candidateId, String token, String actor) {
+        if (token == null || token.isBlank()) throw new ExecutionRefusedException("A confirmation token is required.");
+        PreviewTicket ticket = pendingPreviews.remove(token);
+        if (ticket == null) throw new ExecutionRefusedException("Preview is missing, expired or already used. Prepare a new preview.");
+        if (!ticket.candidateId().equals(candidateId) || !ticket.actor().equals(actor)) {
+            throw new ExecutionRefusedException("Preview does not belong to this candidate and authenticated user.");
+        }
+        if (!clock.instant().isBefore(ticket.expiresAt())) {
+            throw new ExecutionRefusedException("Preview expired. Prepare a new preview.");
+        }
+        PreparedOrder current = preflight(candidateId);
+        RiskDecision d = current.pre().decision();
+        ExecutionAuthorization a = current.authorization();
+        // A fresh PRE_EXECUTION decision receives a new database ID; compare the reviewed decision values,
+        // not its generated row ID. The new decision ID is retained for the execution audit.
+        boolean same = ticket.account().equals(current.accountKey())
+                && ticket.symbol().equals(a.symbol()) && ticket.side() == a.side()
+                && same(ticket.volume(), a.volume()) && same(ticket.entry(), a.entry())
+                && same(ticket.liveEntry(), a.liveEntry()) && same(ticket.stopLoss(), a.stopLoss())
+                && same(ticket.takeProfit(), a.takeProfit()) && same(ticket.riskAmount(), d.riskAmount())
+                && same(ticket.riskPercent(), d.riskPercent()) && same(ticket.rewardRisk(), d.rewardRisk())
+                && java.util.Objects.equals(ticket.currency(), d.accountCurrency());
+        if (!same) {
+            throw new ExecutionRefusedException("Market quote, account or risk approval changed after review. The preview was consumed; prepare and review a new one.");
+        }
+        return sendAuthorized(current, actor);
+    }
+
+    private static boolean same(BigDecimal left, BigDecimal right) {
+        return left != null && right != null && left.compareTo(right) == 0;
+    }
+
+    /** Existing service-level entry retained for internal tests; the HTTP direct-execution route remains blocked. */
     public ExecutionOutcome execute(UUID candidateId, String actor) {
+        return sendAuthorized(preflight(candidateId), actor);
+    }
+
+    private PreparedOrder preflight(UUID candidateId) {
         if (!props.demoOrdersEnabled()) {
             throw new ExecutionRefusedException("Execution is DISABLED (lft.execution.demo-orders-enabled=false).");
         }
-        if (props.token().isBlank()) {
-            throw new ExecutionRefusedException("Execution token is not configured.");
-        }
-        KillSwitch.State ks = killSwitch.state();
-        if (ks.engaged()) {
-            throw new ExecutionRefusedException("Kill switch is ENGAGED: " + ks.reason());
-        }
+        if (props.token().isBlank()) throw new ExecutionRefusedException("Execution token is not configured.");
+        requireKillSwitchReleased("before execution review");
         TradeCandidate c = lifecycle.require(candidateId);
         if (c.state() != CandidateState.RISK_APPROVED) {
             throw new ExecutionRefusedException("Candidate is " + c.state() + "; only RISK_APPROVED candidates can be executed.");
@@ -110,13 +191,19 @@ public class ExecutionService {
         if (!props.allowedAccounts().contains(key)) {
             throw new ExecutionRefusedException("Account " + key + " is not in lft.execution.allowed-accounts.");
         }
+        if (!acc.tradeAllowed()) throw new ExecutionRefusedException("MT5 account trade_allowed is false.");
+        if (!acc.tradeExpert()) throw new ExecutionRefusedException("MT5 account trade_expert is false.");
         PreExecutionRisk pre = lifecycle.preExecutionRisk(candidateId);
-        RiskDecision d = pre.decision();
-        if (!d.approved()) {
-            throw new ExecutionRefusedException("Pre-execution risk check REJECTED: " + String.join("; ", d.reasons()));
+        if (!pre.decision().approved()) {
+            throw new ExecutionRefusedException("Pre-execution risk check REJECTED: " + String.join("; ", pre.decision().reasons()));
         }
-        ExecutionAuthorization auth = authorize(c, d, pre.riskDecisionId(), key);
+        return new PreparedOrder(c, acc, key, pre, authorize(c, pre.decision(), pre.riskDecisionId(), key));
+    }
 
+    private ExecutionOutcome sendAuthorized(PreparedOrder prepared, String actor) {
+        TradeCandidate c = prepared.candidate();
+        PreExecutionRisk pre = prepared.pre();
+        ExecutionAuthorization auth = prepared.authorization();
         String clientOrderId = c.clientOrderId();
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("client_order_id", clientOrderId);
@@ -129,10 +216,7 @@ public class ExecutionService {
         request.put("magic", props.magic());
         request.put("expected_price", auth.entry().stripTrailingZeros().toPlainString());
         requireMatches(auth, request);
-
-        // last kill-switch read before anything is recorded
         requireKillSwitchReleased("before recording the execution request");
-
         CandidateRepository repo = lifecycle.repository();
         UUID requestId = UUID.randomUUID();
         Instant now = clock.instant();
@@ -145,18 +229,15 @@ public class ExecutionService {
         lifecycle.transition(c, CandidateState.EXECUTION_PENDING, "Execution authorized for " + actor + " as " + clientOrderId
                 + " volume " + auth.volume() + " SL " + auth.stopLoss() + " TP " + auth.takeProfit() + " expected " + auth.entry()
                 + " (authorization valid until " + auth.expiresAt() + ")", actor, payload);
-
-        // final gate immediately before the send: kill switch re-read and authorization still valid
         String lastGate = finalGate(auth);
         if (lastGate != null) {
-            // recorded by the FAILED transition event (no broker response exists: nothing was sent)
             ExecutionResult blocked = ExecutionResult.local(clientOrderId, "BLOCKED", lastGate + " Nothing was sent.");
             log.warn("Execution {} blocked at the final gate: {}", clientOrderId, lastGate);
-            return apply(lifecycle.require(candidateId), blocked, "final gate");
+            return apply(lifecycle.require(c.id()), blocked, "final gate");
         }
         ExecutionResult r = client.send(request, props.token());
         repo.insertExecutionResponse(requestId, "SEND", r.status(), r.retcode(), r, clock.instant());
-        return apply(lifecycle.require(candidateId), r, "send");
+        return apply(lifecycle.require(c.id()), r, "send");
     }
 
     // ── authorization (requirement G) ─────────────────────────────────────────
@@ -221,10 +302,13 @@ public class ExecutionService {
                 || spec.tradeTickSize() == null || spec.tradeTickSize().signum() <= 0) {
             throw new ExecutionRefusedException("Quote missing or invalid at authorization for " + c.symbol());
         }
-        BigDecimal slGap = buy ? c.stopLoss().subtract(d.stopLoss()) : d.stopLoss().subtract(c.stopLoss());
-        if (slGap.signum() < 0 || slGap.compareTo(spec.tradeTickSize()) >= 0) {
-            problems.add("approved SL " + d.stopLoss() + " differs from the candidate's structural SL " + c.stopLoss()
-                    + " by more than tick alignment");
+        // Positive looserBy means the approved stop moves farther from entry than the strategy's
+        // structural stop. Tighter stops are valid; looser stops are accepted only within one tick
+        // of rounding tolerance. BUY stops tighten upward; SELL stops tighten downward.
+        BigDecimal looserBy = buy ? c.stopLoss().subtract(d.stopLoss()) : d.stopLoss().subtract(c.stopLoss());
+        if (looserBy.compareTo(spec.tradeTickSize()) > 0) {
+            problems.add("approved SL " + d.stopLoss() + " is looser than the candidate's structural SL " + c.stopLoss()
+                    + " by " + looserBy.toPlainString() + " (tick tolerance " + spec.tradeTickSize().toPlainString() + ")");
         }
         BigDecimal live = buy ? spec.ask() : spec.bid();
         BigDecimal dist = d.entryPrice().subtract(d.stopLoss()).abs();
@@ -249,6 +333,7 @@ public class ExecutionService {
         if (!accountKey.equals(nowKey)) problems.add("account changed from " + accountKey + " to " + nowKey);
         if (!"DEMO".equals(acc.tradeMode())) problems.add("account trade_mode is now " + acc.tradeMode());
         if (!acc.tradeAllowed()) problems.add("account trade_allowed=false");
+        if (!acc.tradeExpert()) problems.add("account trade_expert=false");
         if (!problems.isEmpty()) {
             throw new ExecutionRefusedException("Authorization refused: " + String.join("; ", problems));
         }
@@ -337,9 +422,13 @@ public class ExecutionService {
                 notes.add("Kill switch ENGAGED: protection not verified on the resulting position.");
             }
         } else if ("REJECTED".equals(status) || "BLOCKED".equals(status) || "NOT_FOUND".equals(status)) {
-            lifecycle.transition(c, CandidateState.FAILED, status + " via " + via + ": " + String.join("; ",
-                    r.details() == null ? List.of() : r.details()) + (r.retcodeName() != null ? " (" + r.retcodeName() + ")" : ""),
+            String detail = String.join("; ", r.details() == null ? List.of() : r.details());
+            lifecycle.transition(c, CandidateState.FAILED, status + " via " + via + ": " + detail
+                    + (r.retcodeName() != null ? " (" + r.retcodeName() + ")" : ""),
                     "execution", Map.of("status", status));
+            if ("BLOCKED".equals(status)) {
+                notes.add("Execution BLOCKED via " + via + ": " + detail);
+            }
         } else {
             notes.add("Outcome " + status + ": candidate stays EXECUTION_PENDING. Resolve with POST .../resolve (lookup only).");
             log.warn("Execution {} for {} is {}; awaiting lookup", c.clientOrderId(), c.id(), status);
@@ -359,7 +448,10 @@ public class ExecutionService {
             BrokerAccount a = broker.account();
             m.put("account", a.login() + "@" + a.server());
             m.put("accountTradeMode", a.tradeMode());
-            m.put("accountAllowed", "DEMO".equals(a.tradeMode()) && props.allowedAccounts().contains(a.login() + "@" + a.server()));
+            m.put("accountTradeAllowed", a.tradeAllowed());
+            m.put("accountTradeExpert", a.tradeExpert());
+            m.put("accountAllowed", "DEMO".equals(a.tradeMode()) && a.tradeAllowed() && a.tradeExpert()
+                    && props.allowedAccounts().contains(a.login() + "@" + a.server()));
         } catch (RuntimeException e) {
             m.put("account", null);
             m.put("accountError", e.getMessage());
@@ -371,7 +463,13 @@ public class ExecutionService {
         }
         boolean javaReady = props.demoOrdersEnabled() && !props.token().isBlank() && !ks.engaged()
                 && Boolean.TRUE.equals(m.get("accountAllowed"));
-        m.put("executionPossible", javaReady);
+        // The reviewed prepare/confirm workflow is implemented, but execution remains deliberately disabled
+        // until the full local integration is tested and the operator explicitly enables DEMO execution.
+        m.put("confirmationFlowReady", true);
+        m.put("executionPossible", false);
+        m.put("executionBlockedReason", javaReady
+                ? "Reviewed confirmation is available, but order sending remains disabled by the safety hold."
+                : "Execution permissions, account checks, or kill-switch checks are not satisfied.");
         return m;
     }
 }

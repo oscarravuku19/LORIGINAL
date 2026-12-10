@@ -67,6 +67,18 @@ def test_non_demo_rejected(client, fake, exec_env, url, mode):
 
 
 @pytest.mark.parametrize("url", ENDPOINTS)
+@pytest.mark.parametrize(("field", "reason"), [
+    ("trade_allowed", "trade_allowed"),
+    ("trade_expert", "trade_expert"),
+])
+def test_account_trade_permissions_required(client, fake, exec_env, url, field, reason):
+    setattr(fake.account, field, False)
+    r = client.post(url, json=body(), headers=H)
+    assert r.status_code == 403 and reason in r.json()["detail"]["reasons"][0]
+    assert no_trade_calls(fake)
+
+
+@pytest.mark.parametrize("url", ENDPOINTS)
 def test_kill_file_blocks(client, fake, exec_env, url):
     (exec_env / "KILL").write_text("x")
     r = client.post(url, json=body(), headers=H)
@@ -101,6 +113,17 @@ def test_status_default_disabled(client, fake, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     j = client.get("/execution/status").json()
     assert j["enabled"] is False and j["token_configured"] is False and j["allowed"] is False and j["reasons"]
+
+
+@pytest.mark.parametrize(("field", "reason"), [
+    ("trade_allowed", "trade_allowed"),
+    ("trade_expert", "trade_expert"),
+])
+def test_status_reports_account_trade_permission_blocks(client, fake, exec_env, field, reason):
+    setattr(fake.account, field, False)
+    j = client.get("/execution/status").json()
+    assert j["allowed"] is False and any(reason in item for item in j["reasons"])
+    assert no_trade_calls(fake)
 
 
 def test_status_reports_kill_file(client, fake, exec_env):
@@ -318,6 +341,33 @@ def test_lookup_found_filled(client, fake):
                                   volume=0.1, price=1.1, time=1_800_000_000)]
     j = client.get("/execution/orders/abc-12345678").json()
     assert j["status"] == "FILLED" and j["position_ticket"] == 900 and j["volume_filled"] == "0.1"
+    assert no_trade_calls(fake)
+
+@pytest.mark.parametrize(("position_sl", "position_tp", "expected"), [
+    (1.095, 1.108, True),
+    (1.094, 1.108, False),
+    (1.095, 1.109, False),
+    (0.0, 1.108, False),
+])
+def test_lookup_verifies_protection_against_historical_order(client, fake, position_sl, position_tp, expected):
+    fake.positions = [position(sl=position_sl, tp=position_tp)]
+    fake.deals = [SimpleNamespace(ticket=5, order=4, position_id=900, comment="LFT abc-12345678", entry=0,
+                                  volume=0.1, price=1.1, time=1_800_000_000)]
+    fake.history_orders = [SimpleNamespace(ticket=4, comment="LFT abc-12345678", volume_initial=0.1,
+                                           sl=1.095, tp=1.108)]
+    j = client.get("/execution/orders/abc-12345678").json()
+    assert j["status"] == "FILLED"
+    assert j["protection_verified"] is expected
+    assert no_trade_calls(fake)
+
+
+def test_lookup_cannot_verify_protection_without_historical_order(client, fake):
+    fake.positions = [position()]
+    fake.deals = [SimpleNamespace(ticket=5, order=4, position_id=900, comment="LFT abc-12345678", entry=0,
+                                  volume=0.1, price=1.1, time=1_800_000_000)]
+    j = client.get("/execution/orders/abc-12345678").json()
+    assert j["status"] == "FILLED" and j["protection_verified"] is False
+    assert any("PROTECTION NOT VERIFIED" in detail for detail in j["details"])
     assert no_trade_calls(fake)
 
 

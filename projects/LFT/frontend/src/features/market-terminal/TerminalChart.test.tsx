@@ -60,7 +60,7 @@ import { overlayVisibility, useOverlayVisibility } from './overlays';
 import { TickStream } from './ticks';
 import { readBrokerWall, type BrokerWallSeconds } from './brokerTime';
 import type { Bar } from './candleEngine';
-import type { ZoneDrawing } from './drawings';
+import type { MarkerDrawing, ZoneDrawing } from './drawings';
 
 const w = (iso: string) => readBrokerWall(iso) as BrokerWallSeconds;
 // SIMULATED bars for tests.
@@ -144,6 +144,12 @@ describe('TerminalChart', () => {
     expect(candles().setData).toHaveBeenLastCalledWith([expect.objectContaining({ close: 1.27 })]);
   });
 
+  it('renders BOS / CHOCH labels on the chart marker plugin', () => {
+    const eventMarker: MarkerDrawing = { id: 'structure-e1', kind: 'marker', overlay: 'bos', origin: 'LFT_ANALYSIS', title: 'BOS BULLISH 1.08730', time: w('2026-12-07T10:00:00Z'), price: 1.0881, position: 'below', details: [] };
+    render(<Harness markers={[eventMarker]} />);
+    expect(h.markers).toHaveBeenLastCalledWith([expect.objectContaining({ text: 'BOS', time: eventMarker.time, position: 'belowBar' })]);
+  });
+
   it('toggling overlays changes the chart only, not the analysis data', async () => {
     const props = { lines: LINES, zones: ZONES };
     const frozen = structuredClone(props);
@@ -161,13 +167,20 @@ describe('TerminalChart', () => {
     expect(props).toEqual(frozen); // analysis inputs untouched
   });
 
-  it('shows planned overlays as unavailable and never enables them', async () => {
+  it('enables FVG and liquidity visibility while keeping unrelated planned overlays disabled', async () => {
     render(<Harness />);
     const fvg = screen.getByRole('switch', { name: 'Fair Value Gaps' });
-    expect(fvg).toBeDisabled();
+    expect(fvg).toBeEnabled();
+    expect(fvg).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(fvg);
     expect(fvg).toHaveAttribute('aria-checked', 'false');
     await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
-    expect(fvg).toHaveAttribute('aria-checked', 'false');
+    expect(fvg).toHaveAttribute('aria-checked', 'true');
+    const liquidity = screen.getByRole('switch', { name: 'Liquidity zones' });
+    expect(liquidity).toBeEnabled();
+    expect(liquidity).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(liquidity);
+    expect(liquidity).toHaveAttribute('aria-checked', 'false');
     expect(screen.getAllByText('EXECUTED TRADE').length).toBeGreaterThan(0);
   });
 

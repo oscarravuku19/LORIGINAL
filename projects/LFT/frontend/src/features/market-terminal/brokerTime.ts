@@ -1,17 +1,21 @@
 /**
- * Broker server wall-clock time (Phase 0 finding).
+ * Helpers for raw MT5 broker-server wall-clock timestamps.
  *
- * MT5 emits bar and tick times as the broker's wall clock (MetaQuotes-Demo: EET/EEST)
- * encoded as if it were UTC. The Python service and the stored candles carry the same
- * encoding. This module NEVER converts to true UTC: that conversion belongs to the
- * approved Java BrokerTimeConverter (Europe/Athens), which is not implemented yet.
+ * MT5 bar and tick timestamps are reported in the broker's wall-clock domain
+ * (for example, MetaQuotes-Demo uses EET/EEST). The Python service preserves
+ * that raw value for direct-terminal display and diagnostics.
  *
- * Everything here works inside the broker wall-clock domain, which is the same domain
- * MT5 uses to open its own bars. Values are labelled "server time" in the UI.
+ * This module does not convert timestamps. Historical candles persisted by the
+ * Java ingestion pipeline are converted to UTC using the approved, broker-specific
+ * BrokerTimeConverter. Direct MT5 history and live ticks remain raw broker time.
+ *
+ * Keep the timestamp basis attached to the selected data source: the same epoch-
+ * seconds representation is used by the chart for both normalized stored candles
+ * and unconverted direct-MT5 candles, but those values are not interchangeable.
  */
 
 declare const brand: unique symbol;
-/** Seconds of broker server wall-clock time. Not UTC. */
+/** Raw MT5 broker-server wall-clock seconds. Not UTC-normalized. */
 export type BrokerWallSeconds = number & { readonly [brand]: 'BrokerWallSeconds' };
 
 /** Earliest plausible market timestamp; rejects MT5's "no data" epoch-0 ticks. */

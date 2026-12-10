@@ -1,11 +1,14 @@
 package com.loriginal.lft.analytics.controller;
 
 import com.loriginal.lft.analytics.dto.AnalysisRequest;
+import com.loriginal.lft.analytics.dto.FairValueGapResponse;
+import com.loriginal.lft.analytics.dto.LiquidityZoneResponse;
 import com.loriginal.lft.analytics.dto.AnalysisResponse;
 import com.loriginal.lft.analytics.dto.IndicatorResultResponse;
 import com.loriginal.lft.analytics.dto.MarketClassificationResponse;
 import com.loriginal.lft.analytics.dto.SupportResistanceLevelResponse;
 import com.loriginal.lft.analytics.dto.SwingPointResponse;
+import com.loriginal.lft.analytics.dto.StructureEventResponse;
 import com.loriginal.lft.analytics.service.AnalysisService;
 import com.loriginal.lft.common.ApiResponse;
 import org.springframework.http.HttpStatus;
@@ -136,6 +139,72 @@ public class AnalysisController {
             List<SwingPointResponse> results =
                     analysisService.getSwings(symbol, timeframe, from, to);
             return ResponseEntity.ok(ApiResponse.success(results.size() + " swing points.", results));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Query confirmed BOS and CHOCH events.
+     * Example: GET /api/v1/analysis/EURUSD/structure-events?timeframe=H1
+     */
+    @GetMapping("/{symbol}/structure-events")
+    public ResponseEntity<ApiResponse<List<StructureEventResponse>>> getStructureEvents(
+            @PathVariable String symbol,
+            @RequestParam String timeframe,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to
+    ) {
+        try {
+            List<StructureEventResponse> results =
+                    analysisService.getStructureEvents(symbol, timeframe, from, to);
+            return ResponseEntity.ok(ApiResponse.success(
+                    results.size() + " structure events.", results));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Query persisted Fair Value Gaps and their mitigation status.
+     * Example: GET /api/v1/analysis/EURUSD/fvg-zones?timeframe=H1
+     */
+    @GetMapping("/{symbol}/fvg-zones")
+    public ResponseEntity<ApiResponse<List<FairValueGapResponse>>> getFairValueGaps(
+            @PathVariable String symbol,
+            @RequestParam String timeframe,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to
+    ) {
+        try {
+            List<FairValueGapResponse> results =
+                    analysisService.getFairValueGaps(symbol, timeframe, from, to);
+            return ResponseEntity.ok(ApiResponse.success(
+                    results.size() + " Fair Value Gaps.", results));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Query persisted equal-high and equal-low liquidity pools.
+     * Example: GET /api/v1/analysis/EURUSD/liquidity-zones?timeframe=H1
+     */
+    @GetMapping("/{symbol}/liquidity-zones")
+    public ResponseEntity<ApiResponse<List<LiquidityZoneResponse>>> getLiquidityZones(
+            @PathVariable String symbol,
+            @RequestParam String timeframe,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to
+    ) {
+        try {
+            List<LiquidityZoneResponse> results =
+                    analysisService.getLiquidityZones(symbol, timeframe, from, to);
+            return ResponseEntity.ok(ApiResponse.success(
+                    results.size() + " liquidity zones.", results));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error(e.getMessage()));

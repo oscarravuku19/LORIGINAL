@@ -83,7 +83,8 @@ public class PersistentKillSwitch implements KillSwitch {
         } catch (RuntimeException e) {
             log.error("Kill switch {} by {} FAILED to persist: {}", engaged ? "ENGAGE" : "RELEASE", who, e.getMessage());
             throw new KillSwitchWriteException("Kill switch " + (engaged ? "engage" : "release") + " was not recorded: "
-                    + e.getMessage() + (engaged ? " (state reads as ENGAGED while the database is unavailable)" : ""), e);
+                    + e.getMessage() + (engaged ? " (state reads as ENGAGED while the database is unavailable)"
+                    : " (release was not confirmed; state must be treated as ENGAGED)"), e);
         }
         if (rows != 1) {
             throw new KillSwitchWriteException("Kill switch " + (engaged ? "engage" : "release") + " insert reported " + rows

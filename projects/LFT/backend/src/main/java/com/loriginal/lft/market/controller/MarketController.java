@@ -14,6 +14,7 @@ import com.loriginal.lft.market.service.MarketStatusService;
 import com.loriginal.lft.market.time.BrokerTimeConverter.BrokerTimeException;
 import org.springframework.dao.DataIntegrityViolationException;
 import com.loriginal.lft.market.dto.CandleResponse;
+import com.loriginal.lft.market.dto.CandleSourceResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -117,13 +118,15 @@ public class MarketController {
     public ResponseEntity<ApiResponse<List<CandleResponse>>> getCandles(
             @PathVariable String symbol,
             @RequestParam String timeframe,
+            @RequestParam(required = false) String brokerName,
+            @RequestParam(required = false) String brokerSymbol,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "500") int limit
     ) {
         try {
             List<CandleResponse> candles = candleService.getCandles(
-                    symbol, timeframe, from, to, limit);
+                    symbol, timeframe, brokerName, brokerSymbol, from, to, limit);
             return ResponseEntity.ok(ApiResponse.success(
                     candles.size() + " candles.", candles));
         } catch (IllegalArgumentException e) {
@@ -131,6 +134,22 @@ public class MarketController {
                     .body(ApiResponse.error(e.getMessage()));
         } catch (IllegalStateException e) { // includes LegacyTimeSeriesException
             return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /** Lists populated broker candle sources for one canonical instrument/timeframe. */
+    @GetMapping("/candles/{symbol}/sources")
+    public ResponseEntity<ApiResponse<List<CandleSourceResponse>>> getCandleSources(
+            @PathVariable String symbol,
+            @RequestParam String timeframe
+    ) {
+        try {
+            List<CandleSourceResponse> sources = candleService.getStoredSources(symbol, timeframe);
+            return ResponseEntity.ok(ApiResponse.success(
+                    sources.size() + " stored candle sources.", sources));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error(e.getMessage()));
         }
     }

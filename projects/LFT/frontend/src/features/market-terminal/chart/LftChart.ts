@@ -25,8 +25,9 @@ import type { MarkerDrawing, ZoneDrawing } from '../drawings';
 
 /**
  * Thin imperative wrapper around TradingView Lightweight Charts (v5).
- * Chart time values are broker wall-clock seconds; the library renders them without any
- * timezone shift, so the axis shows broker server time (labelled as such in the UI).
+ * Chart time values are epoch seconds and Lightweight Charts renders them on a UTC axis.
+ * Stored candles are UTC-normalized by the backend; MT5-direct candles retain raw broker
+ * wall-clock values, so the UI labels that mode as unconverted server time.
  */
 
 export interface LinePoint {
@@ -84,13 +85,19 @@ class ZonePrimitive implements ISeriesPrimitive<Time> {
           if (yTop === null || yBottom === null) continue;
           const x0 = z.from !== null ? (chart.timeScale().timeToCoordinate(ts(z.from)) ?? 0) : 0;
           const support = z.overlay === 'support';
+          const liquidity = z.overlay === 'liquidity';
           const sel = z.id === this.selected;
-          const rgb = support ? '63,178,127' : '224,85,97';
+          const bullishFvg = z.overlay === 'fvg' && z.direction === 'BULLISH';
+          const rgb = liquidity ? '217,164,64' : z.overlay === 'fvg'
+            ? bullishFvg ? '63,178,127' : '224,85,97'
+            : support ? '63,178,127' : '224,85,97';
+          const fillAlpha = sel ? 0.26 : liquidity ? 0.14 : z.overlay !== 'fvg' ? 0.11 : z.status === 'FILLED' ? 0.035 : z.status === 'PARTIALLY_FILLED' ? 0.075 : 0.13;
+          const strokeAlpha = sel ? 0.9 : liquidity ? 0.65 : z.overlay !== 'fvg' ? 0.45 : z.status === 'FILLED' ? 0.2 : 0.55;
           const top = Math.min(yTop, yBottom) * vr;
           const height = Math.max(1, Math.abs(yBottom - yTop) * vr);
-          ctx.fillStyle = `rgba(${rgb},${sel ? 0.26 : 0.11})`;
+          ctx.fillStyle = `rgba(${rgb},${fillAlpha})`;
           ctx.fillRect(x0 * hr, top, scope.bitmapSize.width - x0 * hr, height);
-          ctx.strokeStyle = `rgba(${rgb},${sel ? 0.9 : 0.45})`;
+          ctx.strokeStyle = `rgba(${rgb},${strokeAlpha})`;
           ctx.lineWidth = Math.max(1, hr);
           ctx.strokeRect(x0 * hr, top, scope.bitmapSize.width - x0 * hr, height);
         }
@@ -262,7 +269,8 @@ export class LftChart {
         position: d.position === 'above' ? 'aboveBar' : 'belowBar',
         shape: d.position === 'above' ? 'arrowDown' : 'arrowUp',
         color: d.id === selected ? '#f1f3f5' : d.position === 'above' ? C.down : C.up,
-        size: d.id === selected ? 1.4 : 0.8,
+        size: d.id === selected ? 1.4 : d.overlay === 'bos' || d.overlay === 'choch' ? 1.1 : 0.8,
+        ...(d.overlay === 'bos' ? { text: 'BOS' } : d.overlay === 'choch' ? { text: 'CHoCH' } : {}),
       }));
     this.markers.setMarkers(m);
   }

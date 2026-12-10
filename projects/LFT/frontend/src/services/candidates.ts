@@ -128,7 +128,39 @@ export async function getExecutionStatus(): Promise<ExecutionStatusView> {
   return toExecutionStatus(unwrap(await api.get<ApiEnvelope<unknown>>('/api/v1/execution/status')));
 }
 
-/** Only ever called from a confirm dialog, and only rendered when the backend reports execution enabled. */
+export interface ExecutionPreviewView {
+  confirmationToken: string;
+  expiresAt: string;
+  account: string;
+  accountMode: string;
+  accountCurrency: string;
+  symbol: string;
+  side: string;
+  volume: number;
+  approvedEntry: number;
+  liveEntry: number;
+  stopLoss: number;
+  takeProfit: number;
+  riskAmount: number;
+  riskPercent: number;
+  rewardRisk: number;
+  riskDecisionId: string;
+}
+
+export async function prepareCandidate(id: string): Promise<ExecutionPreviewView> {
+  return unwrap(await api.post<ApiEnvelope<ExecutionPreviewView>>(
+    `/api/v1/execution/candidates/${enc(id)}/prepare`, {},
+  ));
+}
+
+export async function confirmCandidate(id: string, confirmationToken: string): Promise<MutationResult> {
+  const res = await api.post<ApiEnvelope<unknown>>(
+    `/api/v1/execution/candidates/${enc(id)}/confirm`, { confirmationToken },
+  );
+  unwrap(res);
+  return { message: res.data.message || 'Execution request processed.' };
+}
+
 export async function executeCandidate(id: string): Promise<MutationResult> {
   const res = await api.post<ApiEnvelope<unknown>>(`/api/v1/execution/candidates/${enc(id)}/execute`, {});
   unwrap(res);

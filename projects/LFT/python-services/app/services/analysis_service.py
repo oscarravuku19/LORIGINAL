@@ -23,6 +23,9 @@ from app.models.analysis import (
     IndicatorPoint, MarketClassification,
     OhlcvBar, SrLevelType, SupportResistanceLevel,
     SwingPoint, SwingType,
+    MarketStructureEvent, StructureDirection, StructureEventType,
+    FairValueGap, FairValueGapStatus, FvgDirection,
+    LiquidityZone, LiquidityZoneType,
     TrendDirection, TrendStrength, VolatilityRegime,
 )
 
@@ -159,7 +162,16 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
     else:
         swing_points = _detect_swings(bars, lookback)
 
-    # ── Support / Resistance ──────────────────────────────────────────────────
+    # ── BOS / CHOCH market structure ─────────────────────────────────────────
+    structure_events: list[MarketStructureEvent] = []
+    if swing_points:
+        structure_events = _detect_market_structure(
+            bars, swing_points, lookback
+        )
+
+    # ── Liquidity pools (equal highs / equal lows) ─────────────────────────────
+    fvg_zones = _detect_fair_value_gaps(bars)
+    liquidity_zones = _detect_liquidity_zones(bars, swing_points, lookback)
     sr_levels: list[SupportResistanceLevel] = []
     if swing_points:
         sr_levels = _cluster_sr_levels(swing_points, closes[-1] if closes else 0.0)
@@ -209,6 +221,9 @@ def analyse(request: AnalysisRequest) -> AnalysisResponse:
         bars_analysed=n,
         indicators=indicators,
         swing_points=swing_points,
+        structure_events=structure_events,
+        fvg_zones=fvg_zones,
+        liquidity_zones=liquidity_zones,
         sr_levels=sr_levels,
         classifications=classifications,
         insufficient_data_warnings=warnings,
@@ -447,7 +462,280 @@ def _detect_swings(bars: list[OhlcvBar], lookback: int) -> list[SwingPoint]:
     return result
 
 
+# ── BOS / CHOCH market structure ──────────────────────────────────────────────
+
+def _detect_market_structure(
+    bars: list[OhlcvBar],
+    swing_points: list[SwingPoint],
+    lookback: int,
+) -> list[MarketStructureEvent]:
+    """
+    Detect close-confirmed breaks of confirmed swing levels.
+
+    A swing at index p becomes usable only after its confirmation candle
+    at p + lookback has completed. A break can only occur on a later bar.
+    Wick-only penetrations do not count.
+
+    The first break establishes the initial bias and is classified as BOS.
+    A break against the established bias is classified as CHOCH.
+    A break in the established direction is classified as BOS.
+
+    If one candle closes through both an eligible high and low level,
+    that candle is ignored as structurally ambiguous.
+    """
+    if not bars or not swing_points:
+        return []
+
+    index_by_time = {bar.open_time: i for i, bar in enumerate(bars)}
+    eligible: list[tuple[int, int, SwingPoint]] = []
+
+    for swing in swing_points:
+        if not swing.confirmed:
+            continue
+        pivot_index = index_by_time.get(swing.open_time)
+        if pivot_index is None:
+            continue
+
+        confirmation_index = pivot_index + lookback
+        if confirmation_index < len(bars):
+            eligible.append((pivot_index, confirmation_index, swing))
+
+    eligible.sort(key=lambda item: (item[1], item[0]))
+
+    consumed: set[datetime] = set()
+    bias: StructureDirection | None = None
+    events: list[MarketStructureEvent] = []
+
+    for bar_index, bar in enumerate(bars):
+        crossed_highs = [
+            item for item in eligible
+            if item[2].swing_type == SwingType.HIGH
+            and item[2].open_time not in consumed
+            and item[1] < bar_index
+            and bar_index > 0 and bars[bar_index - 1].close <= item[2].price and bar.close > item[2].price
+        ]
+        crossed_lows = [
+            item for item in eligible
+            if item[2].swing_type == SwingType.LOW
+            and item[2].open_time not in consumed
+            and item[1] < bar_index
+            and bar_index > 0 and bars[bar_index - 1].close >= item[2].price and bar.close < item[2].price
+        ]
+
+        # Do not invent an ordering when both sides break on one candle.
+        if bool(crossed_highs) == bool(crossed_lows):
+            continue
+
+        direction = (
+            StructureDirection.BULLISH if crossed_highs
+            else StructureDirection.BEARISH
+        )
+        candidates = crossed_highs if crossed_highs else crossed_lows
+        pivot_index, confirmation_index, swing = max(
+            candidates, key=lambda item: item[0]
+        )
+
+        event_type = (
+            StructureEventType.CHOCH
+            if bias is not None and direction != bias
+            else StructureEventType.BOS
+        )
+
+        confirmation_time = bars[confirmation_index].open_time
+        events.append(MarketStructureEvent(
+            event_type=event_type,
+            direction=direction,
+            level_price=swing.price,
+            pivot_time=swing.open_time,
+            confirmation_time=confirmation_time,
+            break_time=bar.open_time,
+            close_price=bar.close,
+            description=(
+                f"{event_type.value}: {direction.value.lower()} close "
+                f"broke confirmed {swing.swing_type.value.lower()} "
+                f"at {swing.price}"
+            ),
+        ))
+
+        consumed.add(swing.open_time)
+        bias = direction
+
+    return events
+
+
 # ── Support / Resistance clustering ──────────────────────────────────────────
+
+
+
+def _detect_fair_value_gaps(
+    bars: list[OhlcvBar],
+) -> list[FairValueGap]:
+    """Detect three-candle Fair Value Gaps and subsequent mitigation."""
+    zones: list[FairValueGap] = []
+
+    for i in range(2, len(bars)):
+        first = bars[i - 2]
+        formation = bars[i]
+
+        direction = None
+        lower = None
+        upper = None
+
+        if formation.low > first.high:
+            direction = FvgDirection.BULLISH
+            lower = first.high
+            upper = formation.low
+        elif formation.high < first.low:
+            direction = FvgDirection.BEARISH
+            lower = formation.high
+            upper = first.low
+
+        if direction is None:
+            continue
+
+        mitigation_time = None
+        status = FairValueGapStatus.ACTIVE
+
+        # The formation candle cannot mitigate its own FVG.
+        for later in bars[i + 1:]:
+            if direction == FvgDirection.BULLISH:
+                touched = later.low <= upper
+                fully_filled = later.low <= lower
+            else:
+                touched = later.high >= lower
+                fully_filled = later.high >= upper
+
+            if touched and mitigation_time is None:
+                mitigation_time = later.open_time
+
+            if fully_filled:
+                status = FairValueGapStatus.FILLED
+                break
+            if touched:
+                status = FairValueGapStatus.PARTIALLY_FILLED
+
+        zones.append(FairValueGap(
+            direction=direction,
+            lower_price=lower,
+            upper_price=upper,
+            gap_size=upper - lower,
+            first_candle_time=first.open_time,
+            formation_time=formation.open_time,
+            mitigation_time=mitigation_time,
+            status=status,
+        ))
+
+    return zones
+
+
+
+# ── Liquidity pool detection ─────────────────────────────────────────────────
+
+def _detect_liquidity_zones(
+    bars: list[OhlcvBar],
+    swings: list[SwingPoint],
+    lookback: int,
+    tolerance_fraction: float = 0.25,
+) -> list[LiquidityZone]:
+    """
+    Detect equal-high / equal-low liquidity pools from confirmed swing points.
+
+    Price tolerance is 25% of the median candle range in the analysed window.
+    Only confirmed pivots are considered, and pivots must be separated by at
+    least one full lookback window so a flat multi-candle plateau is not counted
+    as several independent touches. This is descriptive analysis only; it does
+    not predict a sweep or create a trading signal.
+    """
+    if len(bars) < 2 * lookback + 1 or not swings:
+        return []
+
+    ranges = sorted(float(bar.high - bar.low) for bar in bars if bar.high > bar.low)
+    if not ranges:
+        return []
+    median_range = ranges[len(ranges) // 2]
+    tolerance_value = median_range * tolerance_fraction
+    if tolerance_value <= 0:
+        return []
+
+    confirmed_highs = sum(
+        1 for swing in swings
+        if swing.confirmed and swing.swing_type == SwingType.HIGH
+    )
+    confirmed_lows = sum(
+        1 for swing in swings
+        if swing.confirmed and swing.swing_type == SwingType.LOW
+    )
+    zones: list[LiquidityZone] = []
+    largest_cluster_sizes: list[int] = []
+    for swing_type, zone_type in (
+        (SwingType.HIGH, LiquidityZoneType.EQUAL_HIGHS),
+        (SwingType.LOW, LiquidityZoneType.EQUAL_LOWS),
+    ):
+        pivots = sorted(
+            (s for s in swings if s.confirmed and s.swing_type == swing_type),
+            key=lambda s: s.open_time,
+        )
+        # Build price clusters around a stable first-pivot anchor.
+        clusters: list[list[SwingPoint]] = []
+        for pivot in pivots:
+            placed = False
+            for cluster in clusters:
+                anchor = float(cluster[0].price)
+                if abs(float(pivot.price) - anchor) > tolerance_value:
+                    continue
+                if all(
+                    abs((pivot.open_time - member.open_time).total_seconds())
+                    >= lookback * _timeframe_seconds_hint(bars)
+                    for member in cluster
+                ):
+                    cluster.append(pivot)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([pivot])
+
+        largest_cluster_sizes.append(
+            max((len(cluster) for cluster in clusters), default=0)
+        )
+        for cluster in clusters:
+            if len(cluster) < 2:
+                continue
+            prices = [float(p.price) for p in cluster]
+            level = sum(prices) / len(prices)
+            # Keep the band narrow enough to represent the matching pool while
+            # including every accepted pivot price.
+            half_band = max(tolerance_value / 2.0, (max(prices) - min(prices)) / 2.0)
+            zones.append(LiquidityZone(
+                zone_type=zone_type,
+                level_price=_dec(level),
+                zone_low=_dec(level - half_band),
+                zone_high=_dec(level + half_band),
+                tolerance=_dec(tolerance_value),
+                touch_count=len(cluster),
+                first_seen_at=min(p.open_time for p in cluster),
+                last_seen_at=max(p.open_time for p in cluster),
+            ))
+
+    logger.warning(
+        "Liquidity diagnostics: bars=%d swings=%d confirmed_highs=%d "
+        "confirmed_lows=%d median_range=%.10f tolerance=%.10f "
+        "largest_high_cluster=%d largest_low_cluster=%d zones=%d",
+        len(bars), len(swings), confirmed_highs, confirmed_lows,
+        median_range, tolerance_value,
+        largest_cluster_sizes[0], largest_cluster_sizes[1], len(zones),
+    )
+    return sorted(zones, key=lambda z: z.first_seen_at)
+
+
+def _timeframe_seconds_hint(bars: list[OhlcvBar]) -> float:
+    """Infer bar spacing from timestamps; safely falls back to one second."""
+    deltas = sorted(
+        (bars[i].open_time - bars[i - 1].open_time).total_seconds()
+        for i in range(1, len(bars))
+        if bars[i].open_time > bars[i - 1].open_time
+    )
+    return deltas[len(deltas) // 2] if deltas else 1.0
+
 
 def _cluster_sr_levels(
     swings: list[SwingPoint],

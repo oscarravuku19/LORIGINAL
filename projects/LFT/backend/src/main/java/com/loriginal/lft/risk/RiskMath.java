@@ -88,7 +88,12 @@ public final class RiskMath {
                 || s.tradeContractSize().signum() <= 0) {
             return null;
         }
-        BigDecimal tv = s.tradeTickValue() != null && s.tradeTickValue().signum() > 0 ? s.tradeTickValue() : tickValueLoss(s);
+        // Exposure conversion requires the profit-side tick value. The loss-side value is
+        // deliberately NOT a fallback here: brokers may report different profit/loss values,
+        // and using a loss-only value as a conversion rate can misstate notional exposure.
+        BigDecimal tv = s.tradeTickValueProfit() != null && s.tradeTickValueProfit().signum() > 0
+                ? s.tradeTickValueProfit()
+                : s.tradeTickValue() != null && s.tradeTickValue().signum() > 0 ? s.tradeTickValue() : null;
         if (tv == null) {
             return null;
         }
