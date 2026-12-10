@@ -21,8 +21,8 @@ import type {
   SystemHealth,
 } from '../types/api';
 
-// All functions below are GET-only. No mutation endpoints (ingest, sync, compute,
-// backfill start/resume/cancel) are wired into the frontend in Phase 1.
+// Market data reads are GET-only. Analysis computation is an explicit user action;
+// candle ingestion, instrument sync and backfill controls remain unwired.
 
 const enc = encodeURIComponent;
 
