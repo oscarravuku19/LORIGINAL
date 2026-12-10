@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card } from '../../components/ui/Card';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Segmented } from '../../components/ui/Controls';
@@ -8,6 +9,7 @@ import { Tag, trendTone, volatilityTone } from '../../components/ui/StatusBadge'
 import { DataTable } from '../../components/tables/DataTable';
 import { Watchlist } from '../../components/dashboard/Watchlist';
 import { useBrokerMappings, useCandleSources, useClassifications, useInstruments, useMarketStatus, useSymbolDigits } from '../../hooks/queries';
+import { computeAnalysis } from '../../services/market';
 import { pythonEnabled } from '../../lib/http';
 import { formatNumber, formatPrice, formatUtc } from '../../utils/format';
 import { TERMINAL_TIMEFRAMES, type TerminalTimeframe } from '../market-terminal/brokerTime';
@@ -34,6 +36,13 @@ export default function MarketIntelligencePage() {
   const [selected, setSelected] = useState<Drawing | null>(null);
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const visibility = useOverlayVisibility();
+  const queryClient = useQueryClient();
+  const computeMutation = useMutation({
+    mutationFn: () => computeAnalysis(symbol, tf),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['analysis'] });
+    },
+  });
 
   const symbol = picked ?? instruments.data?.find((i) => i.symbol === 'EURUSD')?.symbol ?? instruments.data?.[0]?.symbol ?? '';
   const brokerMappings = useBrokerMappings(symbol);
@@ -257,10 +266,26 @@ export default function MarketIntelligencePage() {
               onEngineStatus={onEngineStatus}
             />
           </div>
-          {analysisSourceSafe && bars.length > 0 && !analysis.pending && !hasAnalysis && (
-            <p className="border-t border-ink-700/70 px-3 py-1.5 text-[11px] text-ink-500">
-              No LFT analysis is stored for {symbol} {tf}; only price is shown. Analysis runs on stored candles only.
-            </p>
+          {analysisSourceSafe && bars.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-700/70 px-3 py-2">
+              <div className="text-[11px] text-ink-500">
+                {computeMutation.isSuccess
+                  ? `Analysis saved: ${computeMutation.data.barsAnalysed} bars analysed.`
+                  : !hasAnalysis
+                    ? `No LFT analysis is stored for ${symbol} ${tf} yet.`
+                    : 'Analysis is based on the unique stored broker candle series.'}
+                {computeMutation.isError && ' Analysis failed; check the backend response and retry.'}
+                {computeMutation.data?.warnings?.length ? ` ${computeMutation.data.warnings.length} data warning(s).` : ''}
+              </div>
+              <button
+                type="button"
+                disabled={computeMutation.isPending || candleSources.isPending || !analysisSourceSafe}
+                onClick={() => computeMutation.mutate()}
+                className="rounded-sm border border-accent-500/60 px-3 py-1 text-[11px] font-medium text-accent-300 hover:bg-accent-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {computeMutation.isPending ? 'Analysing stored candles…' : hasAnalysis ? 'Recompute analysis' : 'Compute analysis'}
+              </button>
+            </div>
           )}
         </div>
 
