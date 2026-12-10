@@ -388,7 +388,12 @@ public class ExecutionService {
         }
         boolean javaReady = props.demoOrdersEnabled() && !props.token().isBlank() && !ks.engaged()
                 && Boolean.TRUE.equals(m.get("accountAllowed"));
-        m.put("executionPossible", javaReady);
+        // Fail closed: the HTTP direct-execution route is blocked until the reviewed confirmation flow ships.
+        m.put("confirmationFlowReady", false);
+        m.put("executionPossible", false);
+        m.put("executionBlockedReason", javaReady
+                ? "Reviewed prepare/confirm workflow is not available yet."
+                : "Execution permissions, account checks, or kill-switch checks are not satisfied.");
         return m;
     }
 }
