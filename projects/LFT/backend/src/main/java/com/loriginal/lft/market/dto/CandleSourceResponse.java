@@ -8,6 +8,7 @@ public record CandleSourceResponse(
         UUID brokerInstrumentId,
         String brokerName,
         String brokerSymbol,
+        boolean active,
         long candleCount,
         Instant latestCandleTime
 ) {}
