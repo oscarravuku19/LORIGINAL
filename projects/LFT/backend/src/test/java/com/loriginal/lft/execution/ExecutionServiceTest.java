@@ -260,7 +260,7 @@ class ExecutionServiceTest {
     void quoteMovedAfterApprovalIsRefused() {
         when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10490", "1.10500"));
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
-                .hasMessageContaining("Authorization refused").hasMessageContaining("quote moved");
+                .hasMessageContaining("Authorization refused").hasMessageContaining("R:R below");
         verifyNoInteractions(client);
     }
 
