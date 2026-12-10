@@ -64,7 +64,13 @@ export default function MarketIntelligencePage() {
   const latestScan = useLatestScan(strategyId);
   const signals = useMemo(() => signalsToDrawings(latestScan.data, symbol, tf, digits), [latestScan.data, symbol, tf, digits]);
   const allMarkers = useMemo(() => [...markers, ...structureMarkers, ...signals], [markers, structureMarkers, signals]);
-  const visible = useMemo(() => [...visibleDrawings(allZones, visibility), ...visibleDrawings(allMarkers, visibility)], [allZones, allMarkers, visibility]);
+  // Never expose drawings in the inspector when the chart suppresses them for source-safety reasons.
+  const visible = useMemo(
+    () => analysisSourceSafe
+      ? [...visibleDrawings(allZones, visibility), ...visibleDrawings(allMarkers, visibility)]
+      : [],
+    [analysisSourceSafe, allZones, allMarkers, visibility],
+  );
 
   const stream = useTickStream(symbol);
   const snapshot = useMt5Snapshot(symbol, tf, bars.length > 0);
@@ -234,7 +240,7 @@ export default function MarketIntelligencePage() {
               onEngineStatus={onEngineStatus}
             />
           </div>
-          {bars.length > 0 && !analysis.pending && !hasAnalysis && (
+          {analysisSourceSafe && bars.length > 0 && !analysis.pending && !hasAnalysis && (
             <p className="border-t border-ink-700/70 px-3 py-1.5 text-[11px] text-ink-500">
               No LFT analysis is stored for {symbol} {tf}; only price is shown. Analysis runs on stored candles only.
             </p>
