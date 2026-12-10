@@ -37,6 +37,7 @@ export default function MarketIntelligencePage() {
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const visibility = useOverlayVisibility();
   const queryClient = useQueryClient();
+  const symbol = picked ?? instruments.data?.find((i) => i.symbol === 'EURUSD')?.symbol ?? instruments.data?.[0]?.symbol ?? '';
   const computeMutation = useMutation({
     mutationFn: () => computeAnalysis(symbol, tf),
     onSuccess: async () => {
@@ -44,7 +45,6 @@ export default function MarketIntelligencePage() {
     },
   });
 
-  const symbol = picked ?? instruments.data?.find((i) => i.symbol === 'EURUSD')?.symbol ?? instruments.data?.[0]?.symbol ?? '';
   const brokerMappings = useBrokerMappings(symbol);
   const candleSources = useCandleSources(symbol, tf);
   const selectedBroker = brokerMappings.data?.find(
