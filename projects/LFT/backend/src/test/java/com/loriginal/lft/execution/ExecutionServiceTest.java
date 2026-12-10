@@ -100,7 +100,7 @@ class ExecutionServiceTest {
     /** The PRE_EXECUTION approval: only its entry, SL, TP and volume may be sent. */
     private static RiskDecision approval() {
         return new RiskDecision(RiskDecision.Outcome.APPROVED, "EURUSD", TradeIntent.Side.BUY, new BigDecimal("0.94"),
-                null, null, null, "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
+                new BigDecimal("100.00"), new BigDecimal("0.10"), new BigDecimal("2.00"), "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
                 new BigDecimal("1.09985"), new BigDecimal("1.10780"));
     }
 
@@ -329,6 +329,72 @@ class ExecutionServiceTest {
                 .thenReturn(false);
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("idempotency");
         verifyNoInteractions(client);
+    }
+
+    // ── reviewed preview / confirmation ─────────────────────────────────────
+
+    @Test
+    void prepareReturnsExactPreviewWithoutRecordingOrSending() {
+        ExecutionService.ExecutionPreview preview = enabled().prepare(candidate.id(), "op");
+
+        assertThat(preview.confirmationToken()).isNotBlank();
+        assertThat(preview.expiresAt()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(preview.account()).isEqualTo(ACCOUNT);
+        assertThat(preview.accountMode()).isEqualTo("DEMO");
+        assertThat(preview.symbol()).isEqualTo("EURUSD");
+        assertThat(preview.side()).isEqualTo("BUY");
+        assertThat(preview.volume()).isEqualByComparingTo("0.94");
+        assertThat(preview.approvedEntry()).isEqualByComparingTo("1.10250");
+        assertThat(preview.liveEntry()).isEqualByComparingTo("1.10250");
+        assertThat(preview.stopLoss()).isEqualByComparingTo("1.09985");
+        assertThat(preview.takeProfit()).isEqualByComparingTo("1.10780");
+        assertThat(preview.riskAmount()).isEqualByComparingTo("100.00");
+        assertThat(preview.riskPercent()).isEqualByComparingTo("0.10");
+        assertThat(preview.rewardRisk()).isEqualByComparingTo("2.00");
+        verify(repo, never()).insertExecutionRequest(any(), any(), any(), anyString(), anyString(), any(), any(), any(), any(), any(), anyString(), any());
+        verify(lifecycle, never()).transition(any(), any(), anyString(), anyString(), any());
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void confirmationConsumesPreviewAndSendsOnlyAfterExactRevalidation() {
+        when(client.send(any(), anyString())).thenReturn(result("FILLED", true));
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+
+        ExecutionService.ExecutionOutcome outcome = service.confirm(candidate.id(), preview.confirmationToken(), "op");
+
+        assertThat(outcome.result().status()).isEqualTo("FILLED");
+        verify(client, times(1)).send(any(), eq("t0ken"));
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
+                .hasMessageContaining("missing, expired or already used");
+        verify(client, times(1)).send(any(), eq("t0ken"));
+    }
+
+    @Test
+    void confirmationTokenIsBoundToActorAndCandidateAndCannotBeReused() {
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "another-user"))
+                .hasMessageContaining("does not belong");
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
+                .hasMessageContaining("missing, expired or already used");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void prepareRefusesWhenCashRiskMetricsAreMissing() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, approvalWithoutRiskMetrics(), DECISION_ID));
+        assertThatThrownBy(() -> enabled().prepare(candidate.id(), "op"))
+                .hasMessageContaining("missing a positive cash risk");
+        verifyNoInteractions(client);
+        verify(repo, never()).insertExecutionRequest(any(), any(), any(), anyString(), anyString(), any(), any(), any(), any(), any(), anyString(), any());
+    }
+
+    private static RiskDecision approvalWithoutRiskMetrics() {
+        return new RiskDecision(RiskDecision.Outcome.APPROVED, "EURUSD", TradeIntent.Side.BUY, new BigDecimal("0.94"),
+                null, null, null, "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
+                new BigDecimal("1.09985"), new BigDecimal("1.10780"));
     }
 
     // ── outcomes (mocked client) ───────────────────────────────────────────
