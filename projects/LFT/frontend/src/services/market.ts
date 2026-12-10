@@ -52,6 +52,13 @@ export async function getBrokerMappings(symbol: string): Promise<BrokerInstrumen
   )) ?? [];
 }
 
+export async function getCandleSources(symbol: string, timeframe: string): Promise<import('../types/api').CandleSourceResponse[]> {
+  return unwrap(await api.get<ApiEnvelope<import('../types/api').CandleSourceResponse[]>>(
+    `/api/v1/market/candles/${enc(symbol)}/sources`,
+    { params: { timeframe } },
+  )) ?? [];
+}
+
 export async function getCandles(
   symbol: string,
   timeframe: string,
