@@ -159,7 +159,7 @@ class CandleServiceQueryTest {
     @Test
     void storedSourceLookupReportsOnlyBrokerSeriesWithCandles() {
         CandleSourceResponse source = new CandleSourceResponse(
-                brokerInstrument.getId(), "MyBroker", "EURUSDm", 5935L,
+                brokerInstrument.getId(), "MyBroker", "EURUSDm", true, 5935L,
                 Instant.parse("2026-12-10T08:00:00Z"));
         when(candles.findStoredSources(inst.getId(), "H1")).thenReturn(List.of(source));
 
