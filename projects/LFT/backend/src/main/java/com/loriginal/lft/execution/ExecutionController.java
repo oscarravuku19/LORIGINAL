@@ -40,9 +40,11 @@ public class ExecutionController {
                 ? "Demo execution possible." : "Demo execution DISABLED or blocked.", s));
     }
 
+    /** Direct execution is intentionally disabled until the prepare/review/confirm workflow is available. */
     @PostMapping("/candidates/{id}/execute")
     public ResponseEntity<ApiResponse<ExecutionOutcome>> execute(@PathVariable UUID id, Authentication auth) {
-        return run(() -> execution.execute(id, auth != null ? auth.getName() : "unknown"));
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(
+                "Direct execution is disabled. A reviewed, short-lived execution preview and explicit confirmation are required."));
     }
 
     @PostMapping("/candidates/{id}/resolve")
