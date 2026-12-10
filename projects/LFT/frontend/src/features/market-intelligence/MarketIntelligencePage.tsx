@@ -62,6 +62,7 @@ export default function MarketIntelligencePage() {
     && !candleSources.isPending
     && !candleSources.isError
     && !!soleStoredSource
+    && soleStoredSource.active
     && selectedSourceMatches;
   const history = useHistory(symbol, tf, source, selectedBroker);
   const bars = useMemo(() => history.data?.bars ?? [], [history.data]);
