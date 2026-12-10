@@ -372,6 +372,32 @@ class ExecutionServiceTest {
     }
 
     @Test
+    void confirmationAllowsFreshDecisionRowIdWhenAllReviewedValuesAreUnchanged() {
+        when(client.send(any(), anyString())).thenReturn(result("FILLED", true));
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(
+                new PreExecutionRisk(candidate, approval(), UUID.randomUUID()),
+                new PreExecutionRisk(candidate, approval(), UUID.randomUUID()));
+
+        ExecutionService.ExecutionOutcome outcome = service.confirm(candidate.id(), preview.confirmationToken(), "op");
+
+        assertThat(outcome.result().status()).isEqualTo("FILLED");
+        verify(client, times(1)).send(any(), eq("t0ken"));
+    }
+
+    @Test
+    void confirmationRefusesWhenLiveQuoteChangesAfterReview() {
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+        when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10250", "1.10260"));
+
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
+                .hasMessageContaining("quote moved");
+        verifyNoInteractions(client);
+    }
+
+    @Test
     void confirmationTokenIsBoundToActorAndCandidateAndCannotBeReused() {
         ExecutionService service = enabled();
         ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
