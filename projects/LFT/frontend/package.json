@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "LORIGINAL Forex Trader - supervision dashboard (read-only, no execution controls).",
+  "description": "LORIGINAL Forex Trader - market supervision dashboard with guarded, reviewed DEMO execution.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
