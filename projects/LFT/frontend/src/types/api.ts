@@ -99,6 +99,14 @@ export interface MarketStatusResponse {
   checkedAt: IsoInstant;
 }
 
+export interface CandleSourceResponse {
+  brokerInstrumentId: string;
+  brokerName: string;
+  brokerSymbol: string;
+  candleCount: number;
+  latestCandleTime: IsoInstant;
+}
+
 export interface CandleResponse {
   id: string;
   symbol: string;
