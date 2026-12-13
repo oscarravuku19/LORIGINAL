@@ -41,7 +41,7 @@ public class ApiController {
   String order=switch(sort){case "NAME_DESC"->"lower(c.name) DESC";case "BALANCE_DESC"->"balance DESC,lower(c.name)";case "BALANCE_ASC"->"balance ASC,lower(c.name)";case "RECENT"->"last_activity DESC NULLS LAST";default->"lower(c.name) ASC";};
   String sql="""
    SELECT c.id,c.name,c.phone,c.notes,
-   GREATEST(COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0),0) AS balance,
+   COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0) AS balance,
    GREATEST(-COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0),0) AS credit_balance,
    MAX(l.created_at) AS last_activity
    FROM customers c LEFT JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
