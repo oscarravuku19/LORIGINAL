@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useMemo,useState} from "react";
-import {ActivityIndicator,Alert,FlatList,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,SafeAreaView,ScrollView,StatusBar as RNStatusBar,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {ActivityIndicator,Alert,FlatList,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import {StatusBar} from "expo-status-bar";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
