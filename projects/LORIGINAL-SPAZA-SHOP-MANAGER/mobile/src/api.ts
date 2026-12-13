@@ -1,6 +1,7 @@
 import { API_BASE_URL, DEMO_SHOP_ID } from "./config";
 export type Customer = { id:string; name:string; phone?:string|null; notes?:string|null; balance:number; credit_balance:number; last_activity?:string|null };
 export type LedgerEntry = { id:string; type:"DEBT"|"REPAYMENT"|"ADJUSTMENT"; amount:number; description:string; createdAt:string };
+export type CustomerStatement = { shopName:string; customer:{id:string;name:string;phone?:string|null}; generatedAt:string; openingBalance:number; closingBalance:number; transactions:LedgerEntry[] };
 async function request<T>(path:string, init?:RequestInit):Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {...init, headers:{"Content-Type":"application/json",...(init?.headers||{})}});
   if (!response.ok) throw new Error((await response.text()) || `Request failed (${response.status})`);
@@ -14,6 +15,7 @@ export const api = {
   createCustomer:(body:{name:string;phone?:string})=>request<Customer>(`${base}/customers`,{method:"POST",body:JSON.stringify(body)}),
   customer:(id:string)=>request<Customer>(`${base}/customers/${id}`),
   transactions:(id:string)=>request<LedgerEntry[]>(`${base}/customers/${id}/transactions`),
+  statement:(id:string)=>request<CustomerStatement>(`${base}/customers/${id}/statement`),
   addDebt:(id:string,body:{amount:number;description:string})=>request<LedgerEntry>(`${base}/customers/${id}/debts`,{method:"POST",body:JSON.stringify(body)}),
   addRepayment:(id:string,body:{amount:number;description:string})=>request<LedgerEntry>(`${base}/customers/${id}/repayments`,{method:"POST",body:JSON.stringify(body)})
 };
