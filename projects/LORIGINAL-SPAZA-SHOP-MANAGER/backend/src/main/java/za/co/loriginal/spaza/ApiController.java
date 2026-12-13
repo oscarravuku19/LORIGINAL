@@ -33,13 +33,20 @@ public class ApiController {
    """,shopId);
   Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE shop_id=? AND archived_at IS NULL",Integer.class,shopId);
   Integer overdueCount=jdbc.queryForObject("SELECT COUNT(*) FROM ("+overdueSql()+") overdue",Integer.class,shopId,shopId);
-  return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",overdueCount==null?0:overdueCount);
+  Integer highBorrowingCount=jdbc.queryForObject("SELECT COUNT(*) FROM ("+highBorrowingSql()+") high_borrowing",Integer.class,shopId);
+  return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",overdueCount==null?0:overdueCount,"highBorrowingCount",highBorrowingCount==null?0:highBorrowingCount);
  }
 
  @GetMapping("/shops/{shopId}/overdue")
  public List<Map<String,Object>> overdue(@PathVariable UUID shopId){
   requireShop(shopId);
   return jdbc.queryForList(overdueSql()+" ORDER BY oldest_due_date ASC, lower(name) ASC",shopId,shopId);
+ }
+
+ @GetMapping("/shops/{shopId}/high-borrowing")
+ public List<Map<String,Object>> highBorrowing(@PathVariable UUID shopId){
+  requireShop(shopId);
+  return jdbc.queryForList(highBorrowingSql()+" ORDER BY balance DESC, lower(name) ASC",shopId);
  }
 
  @GetMapping("/shops/{shopId}/customers")
@@ -127,6 +134,16 @@ public class ApiController {
   UUID id=UUID.randomUUID();
   jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description,due_date) VALUES (?,?,?,?,?,?,CASE WHEN ?='DEBT' THEN CURRENT_DATE + 30 ELSE NULL END)",id,shopId,customerId,type,body.amount(),body.description().trim(),type);
   return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\",due_date AS \"dueDate\" FROM debt_ledger WHERE id=?",id);
+ }
+ private String highBorrowingSql(){
+  return """
+   SELECT c.id,c.name,c.phone,
+    SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END) AS balance
+   FROM customers c JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
+   WHERE c.shop_id=? AND c.archived_at IS NULL
+   GROUP BY c.id,c.name,c.phone
+   HAVING SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END) >= 1000
+  """;
  }
  private String overdueSql(){
   return """
