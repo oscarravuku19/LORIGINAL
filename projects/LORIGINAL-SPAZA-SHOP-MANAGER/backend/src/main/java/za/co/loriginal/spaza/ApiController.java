@@ -56,7 +56,8 @@ public class ApiController {
  public Map<String,Object> settings(@PathVariable UUID shopId){
   requireShop(shopId);
   ensureShopSettings(shopId);
-  return jdbc.queryForMap("SELECT high_borrowing_threshold AS highBorrowingThreshold FROM shop_settings WHERE shop_id=?",shopId);
+  BigDecimal value=jdbc.queryForObject("SELECT high_borrowing_threshold FROM shop_settings WHERE shop_id=?",BigDecimal.class,shopId);
+  return Map.of("highBorrowingThreshold",value);
  }
  @PutMapping("/shops/{shopId}/settings")
  public Map<String,Object> updateSettings(@PathVariable UUID shopId,@Valid @RequestBody ShopSettingsRequest body){
