@@ -109,7 +109,7 @@ public class ApiController {
  @PutMapping("/shops/{shopId}/customers/{customerId}")
  public Map<String,Object> updateCustomer(@PathVariable UUID shopId,@PathVariable UUID customerId,@Valid @RequestBody CustomerUpdateRequest body){
   requireCustomer(shopId,customerId);
-  jdbc.update("UPDATE customers SET name=?,phone=?,notes=? WHERE shop_id=? AND id=?",body.name().trim(),body.phone(),body.notes(),shopId,customerId);
+  jdbc.update("UPDATE customers SET name=?,phone=?,notes=COALESCE(?,notes) WHERE shop_id=? AND id=?",body.name().trim(),body.phone(),body.notes(),shopId,customerId);
   return customer(shopId,customerId);
  }
  @DeleteMapping("/shops/{shopId}/customers/{customerId}") @ResponseStatus(HttpStatus.NO_CONTENT)
