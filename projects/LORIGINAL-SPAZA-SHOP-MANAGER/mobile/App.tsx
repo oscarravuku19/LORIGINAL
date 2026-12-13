@@ -18,7 +18,7 @@ export default function App(){
  const [name,setName]=useState(""),[phone,setPhone]=useState(""),[amount,setAmount]=useState(""),[description,setDescription]=useState("");
  const s=useMemo(()=>styles(colors),[colors]);
  const refresh=useCallback(async()=>{
-  try{setError("");const [d,c,o,h]=await Promise.all([api.dashboard(),api.customers(search,sort),api.overdue(),api.highBorrowing()]);setSummary(d);setCustomers(c);setOverdueCustomers(o);setHighBorrowingCustomers(h);
+  try{setError("");const [d,c,o,h,st]=await Promise.all([api.dashboard(),api.customers(search,sort),api.overdue(),api.highBorrowing(),api.settings()]);setSummary(d);setCustomers(c);setOverdueCustomers(o);setHighBorrowingCustomers(h);setThreshold(String(st.highBorrowingThreshold));
    if(selected){const [fresh,tx]=await Promise.all([api.customer(selected.id),api.transactions(selected.id)]);setSelected(fresh);setHistory(tx);}
   }catch(e){setError(e instanceof Error?e.message:"Could not connect to API");}finally{setLoading(false);}
  },[search,sort,selected?.id]);
