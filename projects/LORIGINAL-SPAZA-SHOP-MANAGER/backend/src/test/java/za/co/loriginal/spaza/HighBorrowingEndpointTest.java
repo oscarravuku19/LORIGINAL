@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.math.BigDecimal;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,7 +27,8 @@ class HighBorrowingEndpointTest {
             "balance", 1250.00
         );
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(shopId))).thenReturn(1);
-        when(jdbc.queryForList(anyString(), eq(shopId))).thenReturn(List.of(customer));
+        when(jdbc.queryForObject(anyString(), eq(BigDecimal.class), eq(shopId))).thenReturn(new BigDecimal("1000.00"));
+        when(jdbc.queryForList(anyString(), eq(shopId), eq(new BigDecimal("1000.00")))).thenReturn(List.of(customer));
 
         List<Map<String, Object>> result = controller.highBorrowing(shopId);
 
@@ -35,8 +37,8 @@ class HighBorrowingEndpointTest {
         assertEquals(1250.00, result.get(0).get("balance"));
 
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(jdbc).queryForList(sql.capture(), eq(shopId));
-        assertTrue(sql.getValue().contains(">= 1000"), "The high-borrowing threshold must remain R1,000");
+        verify(jdbc).queryForList(sql.capture(), eq(shopId), eq(new BigDecimal("1000.00")));
+        assertTrue(sql.getValue().contains(">= ?"), "The high-borrowing threshold must be configurable");
         assertTrue(sql.getValue().contains("c.archived_at IS NULL"), "Archived customers must be excluded");
         assertTrue(sql.getValue().contains("ORDER BY balance DESC"), "Highest balances must appear first");
     }
