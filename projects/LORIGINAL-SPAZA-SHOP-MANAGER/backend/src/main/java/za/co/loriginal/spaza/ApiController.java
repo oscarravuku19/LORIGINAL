@@ -19,6 +19,8 @@ public class ApiController {
  private final JdbcTemplate jdbc;
  public ApiController(JdbcTemplate jdbc){this.jdbc=jdbc;}
  public record CustomerRequest(@NotBlank @Size(max=160) String name,@Size(max=40) String phone,String notes){}
+ public record ShopSettingsRequest(@DecimalMin("1.00") BigDecimal highBorrowingThreshold){}
+ public record CustomerUpdateRequest(@NotBlank @Size(max=160) String name,@Size(max=40) String phone,String notes){}
  public record LedgerRequest(@DecimalMin("0.01") BigDecimal amount,@NotBlank @Size(max=500) String description){}
 
  @GetMapping("/shops/{shopId}/dashboard")
@@ -33,7 +35,8 @@ public class ApiController {
    """,shopId);
   Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE shop_id=? AND archived_at IS NULL",Integer.class,shopId);
   Integer overdueCount=jdbc.queryForObject("SELECT COUNT(*) FROM ("+overdueSql()+") overdue",Integer.class,shopId,shopId);
-  Integer highBorrowingCount=jdbc.queryForObject("SELECT COUNT(*) FROM ("+highBorrowingSql()+") high_borrowing",Integer.class,shopId);
+  BigDecimal threshold=highBorrowingThreshold(shopId);
+  Integer highBorrowingCount=jdbc.queryForObject("SELECT COUNT(*) FROM ("+highBorrowingSql()+") high_borrowing",Integer.class,shopId,threshold);
   return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",overdueCount==null?0:overdueCount,"highBorrowingCount",highBorrowingCount==null?0:highBorrowingCount);
  }
 
@@ -46,9 +49,22 @@ public class ApiController {
  @GetMapping("/shops/{shopId}/high-borrowing")
  public List<Map<String,Object>> highBorrowing(@PathVariable UUID shopId){
   requireShop(shopId);
-  return jdbc.queryForList(highBorrowingSql()+" ORDER BY balance DESC, lower(name) ASC",shopId);
+  return jdbc.queryForList(highBorrowingSql()+" ORDER BY balance DESC, lower(name) ASC",shopId,highBorrowingThreshold(shopId));
  }
 
+ @GetMapping("/shops/{shopId}/settings")
+ public Map<String,Object> settings(@PathVariable UUID shopId){
+  requireShop(shopId);
+  return jdbc.queryForMap("SELECT high_borrowing_threshold AS highBorrowingThreshold FROM shop_settings WHERE shop_id=?",shopId);
+ }
+ @PutMapping("/shops/{shopId}/settings")
+ public Map<String,Object> updateSettings(@PathVariable UUID shopId,@Valid @RequestBody ShopSettingsRequest body){
+  requireShop(shopId);
+  if(body.highBorrowingThreshold()==null || body.highBorrowingThreshold().compareTo(new BigDecimal("1.00"))<0 || body.highBorrowingThreshold().compareTo(new BigDecimal("100000000.00"))>0)
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Threshold must be between R1 and R100,000,000");
+  jdbc.update("UPDATE shop_settings SET high_borrowing_threshold=? WHERE shop_id=?",body.highBorrowingThreshold(),shopId);
+  return settings(shopId);
+ }
  @GetMapping("/shops/{shopId}/customers")
  public List<Map<String,Object>> customers(@PathVariable UUID shopId,@RequestParam(defaultValue="") String search,@RequestParam(defaultValue="NAME_ASC") String sort){
   requireShop(shopId);
@@ -87,6 +103,17 @@ public class ApiController {
   return rows.get(0);
  }
 
+ @PutMapping("/shops/{shopId}/customers/{customerId}")
+ public Map<String,Object> updateCustomer(@PathVariable UUID shopId,@PathVariable UUID customerId,@Valid @RequestBody CustomerUpdateRequest body){
+  requireCustomer(shopId,customerId);
+  jdbc.update("UPDATE customers SET name=?,phone=?,notes=? WHERE shop_id=? AND id=?",body.name().trim(),body.phone(),body.notes(),shopId,customerId);
+  return customer(shopId,customerId);
+ }
+ @DeleteMapping("/shops/{shopId}/customers/{customerId}") @ResponseStatus(HttpStatus.NO_CONTENT)
+ public void archiveCustomer(@PathVariable UUID shopId,@PathVariable UUID customerId){
+  requireCustomer(shopId,customerId);
+  jdbc.update("UPDATE customers SET archived_at=CURRENT_TIMESTAMP WHERE shop_id=? AND id=?",shopId,customerId);
+ }
  @GetMapping("/shops/{shopId}/customers/{customerId}/transactions")
  public List<Map<String,Object>> transactions(@PathVariable UUID shopId,@PathVariable UUID customerId){
   requireCustomer(shopId,customerId);
@@ -135,6 +162,9 @@ public class ApiController {
   jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description,due_date) VALUES (?,?,?,?,?,?,CASE WHEN ?='DEBT' THEN CURRENT_DATE + 30 ELSE NULL END)",id,shopId,customerId,type,body.amount(),body.description().trim(),type);
   return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\",due_date AS \"dueDate\" FROM debt_ledger WHERE id=?",id);
  }
+ private BigDecimal highBorrowingThreshold(UUID shopId){
+  return jdbc.queryForObject("SELECT high_borrowing_threshold FROM shop_settings WHERE shop_id=?",BigDecimal.class,shopId);
+ }
  private String highBorrowingSql(){
   return """
    SELECT c.id,c.name,c.phone,
@@ -142,7 +172,7 @@ public class ApiController {
    FROM customers c JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
    WHERE c.shop_id=? AND c.archived_at IS NULL
    GROUP BY c.id,c.name,c.phone
-   HAVING SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END) >= 1000
+   HAVING SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END) >= ?
   """;
  }
  private String overdueSql(){
