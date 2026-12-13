@@ -83,7 +83,7 @@ public class ApiController {
  @GetMapping("/shops/{shopId}/customers/{customerId}/transactions")
  public List<Map<String,Object>> transactions(@PathVariable UUID shopId,@PathVariable UUID customerId){
   requireCustomer(shopId,customerId);
-  return jdbc.queryForList("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\"  ,due_date AS "dueDate" FROM debt_ledger WHERE shop_id=? AND customer_id=? ORDER BY created_at DESC",shopId,customerId);
+  return jdbc.queryForList("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\"  ,due_date AS \"dueDate\" FROM debt_ledger WHERE shop_id=? AND customer_id=? ORDER BY created_at DESC",shopId,customerId);
  }
 
  @GetMapping("/shops/{shopId}/customers/{customerId}/statement")
