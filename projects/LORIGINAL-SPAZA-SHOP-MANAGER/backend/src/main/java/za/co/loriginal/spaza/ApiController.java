@@ -39,7 +39,8 @@ public class ApiController {
    MAX(l.created_at) AS last_activity
    FROM customers c LEFT JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
    WHERE c.shop_id=? AND c.archived_at IS NULL AND (lower(c.name) LIKE lower(?) OR COALESCE(c.phone,'') LIKE ?)
-   GROUP BY c.id ORDER BY """+order;
+   GROUP BY c.id
+   """ + " ORDER BY " + order;
   return jdbc.queryForList(sql,shopId,"%"+search+"%","%"+search+"%");
  }
 
