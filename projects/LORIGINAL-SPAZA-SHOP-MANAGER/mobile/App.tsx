@@ -3,7 +3,7 @@ import {ActivityIndicator,Alert,FlatList,KeyboardAvoidingView,Modal,Platform,Pre
 import {StatusBar} from "expo-status-bar";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
-import {api,Customer,LedgerEntry,OverdueCustomer} from "./src/api";
+import {api,Customer,LedgerEntry,OverdueCustomer,HighBorrowingCustomer} from "./src/api";
 import {useAppTheme} from "./src/theme";
 type Sort="NAME_ASC"|"NAME_DESC"|"BALANCE_DESC"|"BALANCE_ASC"|"RECENT";
 type ModalType="customer"|"debt"|"repayment"|null;
@@ -11,13 +11,13 @@ const money=(n:number)=>`R ${Number(n||0).toLocaleString("en-ZA",{minimumFractio
 
 export default function App(){
  const {colors,dark}=useAppTheme(),{width}=useWindowDimensions(),wide=width>=720;
- const [customers,setCustomers]=useState<Customer[]>([]),[selected,setSelected]=useState<Customer|null>(null),[history,setHistory]=useState<LedgerEntry[]>([]),[overdueCustomers,setOverdueCustomers]=useState<OverdueCustomer[]>([]);
+ const [customers,setCustomers]=useState<Customer[]>([]),[selected,setSelected]=useState<Customer|null>(null),[history,setHistory]=useState<LedgerEntry[]>([]),[overdueCustomers,setOverdueCustomers]=useState<OverdueCustomer[]>([]),[highBorrowingCustomers,setHighBorrowingCustomers]=useState<HighBorrowingCustomer[]>([]);
  const [summary,setSummary]=useState({totalOutstanding:0,totalCustomerCredit:0,customerCount:0,overdueCount:0}),[search,setSearch]=useState(""),[sort,setSort]=useState<Sort>("NAME_ASC");
  const [loading,setLoading]=useState(true),[error,setError]=useState(""),[modal,setModal]=useState<ModalType>(null),[debtFilter,setDebtFilter]=useState<"ALL"|"OWING"|"SETTLED">("ALL"),[statementLoading,setStatementLoading]=useState(false);
  const [name,setName]=useState(""),[phone,setPhone]=useState(""),[amount,setAmount]=useState(""),[description,setDescription]=useState("");
  const s=useMemo(()=>styles(colors),[colors]);
  const refresh=useCallback(async()=>{
-  try{setError("");const [d,c,o]=await Promise.all([api.dashboard(),api.customers(search,sort),api.overdue()]);setSummary(d);setCustomers(c);setOverdueCustomers(o);
+  try{setError("");const [d,c,o,h]=await Promise.all([api.dashboard(),api.customers(search,sort),api.overdue(),api.highBorrowing()]);setSummary(d);setCustomers(c);setOverdueCustomers(o);setHighBorrowingCustomers(h);
    if(selected){const [fresh,tx]=await Promise.all([api.customer(selected.id),api.transactions(selected.id)]);setSelected(fresh);setHistory(tx);}
   }catch(e){setError(e instanceof Error?e.message:"Could not connect to API");}finally{setLoading(false);}
  },[search,sort,selected?.id]);
@@ -57,6 +57,7 @@ export default function App(){
   {!!error&&<Pressable onPress={refresh} style={s.error}><Text style={{color:"#fff"}}>{error} · Tap to retry</Text></Pressable>}
   <View style={s.summary}><Text style={s.summaryLabel}>TOTAL CUSTOMER DEBT</Text><Text style={s.summaryValue}>{money(summary.totalOutstanding)}</Text><Text style={s.summaryFoot}>Total debt owed by customers</Text><View style={{height:1,backgroundColor:"#ffffff35",marginVertical:12}}/><Text style={{color:"#d8cbb3",fontSize:10,fontWeight:"900",letterSpacing:1.2}}>TOTAL CUSTOMER CREDIT</Text><Text style={{color:"#fff",fontSize:22,fontWeight:"900",marginTop:5}}>{money(summary.totalCustomerCredit)}</Text><Text style={s.summaryFoot}>{summary.customerCount} customer accounts</Text></View>
   {overdueCustomers.length>0&&<View style={s.overduePanel}><View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}><Text style={s.overdueTitle}>OVERDUE ACCOUNTS</Text><Text style={s.overdueCount}>{overdueCustomers.length}</Text></View><Text style={s.overdueHint}>Past-due credit · warning at 7 days, serious at 30 days</Text>{overdueCustomers.slice(0,4).map(item=><Pressable key={item.id} onPress={()=>openCustomer({id:item.id,name:item.name,phone:item.phone,balance:0,credit_balance:0} as Customer)} style={s.overdueRow}><View style={{flex:1}}><Text style={s.overdueName}>{item.name}</Text><Text style={s.overdueHint}>{item.days_overdue>=30?"SERIOUS · ":""}{item.days_overdue} days overdue · Since {new Date(item.oldest_due_date+"T00:00:00").toLocaleDateString("en-ZA")}</Text></View><Text style={s.overdueAmount}>{money(item.overdue_amount)}</Text></Pressable>)}{overdueCustomers.length>4&&<Text style={s.overdueHint}>And {overdueCustomers.length-4} more overdue accounts</Text>}</View>}
+  {highBorrowingCustomers.length>0&&<View style={s.highBorrowingPanel}><View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}><Text style={s.highBorrowingTitle}>HIGH BORROWING</Text><Text style={s.highBorrowingCount}>{highBorrowingCustomers.length}</Text></View><Text style={s.overdueHint}>Customers with outstanding debt of R 1,000 or more</Text>{highBorrowingCustomers.slice(0,4).map(item=><Pressable key={item.id} onPress={()=>openCustomer({id:item.id,name:item.name,phone:item.phone,balance:0,credit_balance:0} as Customer)} style={s.overdueRow}><View style={{flex:1}}><Text style={s.overdueName}>{item.name}</Text><Text style={s.overdueHint}>Outstanding customer balance</Text></View><Text style={s.highBorrowingAmount}>{money(item.balance)}</Text></Pressable>)}{highBorrowingCustomers.length>4&&<Text style={s.overdueHint}>And {highBorrowingCustomers.length-4} more high-balance accounts</Text>}</View>}
   <View style={[s.content,wide&&s.contentWide]}><View style={[s.listPanel,wide&&{flex:1}]}>
    <View style={s.sectionHead}><View><Text style={s.h2}>Customers</Text><Text style={s.muted}>Customer account balances</Text></View><Pressable style={s.primary} onPress={()=>setModal("customer")}><Text style={s.primaryText}>+ Add</Text></Pressable></View>
    <TextInput value={search} onChangeText={setSearch} placeholder="Search name or phone" placeholderTextColor={colors.muted} style={s.search}/>
@@ -78,6 +79,10 @@ function styles(c:any){return StyleSheet.create({
  header:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginBottom:17},brand:{color:c.blue,fontSize:10,fontWeight:"900",letterSpacing:3},title:{color:c.text,fontSize:23,fontWeight:"900",marginTop:3},logo:{width:42,height:42,borderRadius:13,backgroundColor:c.text,alignItems:"center",justifyContent:"center"},logoText:{color:c.background,fontWeight:"900"},
  summary:{backgroundColor:c.charcoal,borderRadius:19,padding:21,marginBottom:12},
  overduePanel:{backgroundColor:c.surface,borderColor:"#c65b45",borderWidth:1,borderRadius:14,padding:14,marginBottom:15},
+ highBorrowingPanel:{backgroundColor:c.surface,borderColor:"#b78336",borderWidth:1,borderRadius:14,padding:14,marginBottom:15},
+ highBorrowingTitle:{color:"#b78336",fontSize:11,fontWeight:"900",letterSpacing:1.2},
+ highBorrowingCount:{backgroundColor:"#b78336",color:"#fff",fontSize:12,fontWeight:"900",overflow:"hidden",borderRadius:20,paddingHorizontal:9,paddingVertical:4},
+ highBorrowingAmount:{color:"#b78336",fontWeight:"900",fontSize:13},
  overdueTitle:{color:"#c65b45",fontSize:11,fontWeight:"900",letterSpacing:1.2},
  overdueCount:{backgroundColor:"#c65b45",color:"#fff",fontSize:12,fontWeight:"900",overflow:"hidden",borderRadius:20,paddingHorizontal:9,paddingVertical:4},
  overdueHint:{color:c.muted,fontSize:11,marginTop:4},
