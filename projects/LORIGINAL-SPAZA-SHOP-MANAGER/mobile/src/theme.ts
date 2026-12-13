@@ -1,6 +1,6 @@
 import { useColorScheme } from "react-native";
-export function useAppTheme() {
-  const dark = useColorScheme() === "dark";
+export function useAppTheme(forceLight = false) {
+  const dark = !forceLight && useColorScheme() === "dark";
   return {
     dark,
     colors: {
