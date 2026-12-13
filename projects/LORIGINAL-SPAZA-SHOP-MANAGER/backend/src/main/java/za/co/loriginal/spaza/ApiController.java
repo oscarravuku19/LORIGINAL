@@ -79,6 +79,35 @@ public class ApiController {
   return jdbc.queryForList("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\" FROM debt_ledger WHERE shop_id=? AND customer_id=? ORDER BY created_at DESC",shopId,customerId);
  }
 
+ @GetMapping("/shops/{shopId}/customers/{customerId}/statement")
+ public Map<String,Object> statement(@PathVariable UUID shopId,@PathVariable UUID customerId){
+  requireCustomer(shopId,customerId);
+  String shopName=jdbc.queryForObject("SELECT name FROM shops WHERE id=?",String.class,shopId);
+  Map<String,Object> customer=jdbc.queryForMap(
+   "SELECT id,name,phone FROM customers WHERE shop_id=? AND id=? AND archived_at IS NULL",shopId,customerId);
+  List<Map<String,Object>> entries=jdbc.queryForList("""
+   SELECT id,entry_type AS type,amount,description,created_at AS "createdAt"
+   FROM debt_ledger
+   WHERE shop_id=? AND customer_id=?
+   ORDER BY created_at ASC,id ASC
+   """,shopId,customerId);
+  BigDecimal closingBalance=BigDecimal.ZERO;
+  for(Map<String,Object> entry:entries){
+   BigDecimal amount=(BigDecimal)entry.get("amount");
+   String type=(String)entry.get("type");
+   if("REPAYMENT".equals(type)) closingBalance=closingBalance.subtract(amount);
+   else closingBalance=closingBalance.add(amount);
+  }
+  Map<String,Object> statement=new LinkedHashMap<>();
+  statement.put("shopName",shopName);
+  statement.put("customer",customer);
+  statement.put("generatedAt",java.time.OffsetDateTime.now());
+  statement.put("openingBalance",BigDecimal.ZERO.setScale(2));
+  statement.put("closingBalance",closingBalance);
+  statement.put("transactions",entries);
+  return statement;
+ }
+
  @PostMapping("/shops/{shopId}/customers/{customerId}/debts") @ResponseStatus(HttpStatus.CREATED) @Transactional
  public Map<String,Object> addDebt(@PathVariable UUID shopId,@PathVariable UUID customerId,@Valid @RequestBody LedgerRequest body){return addLedger(shopId,customerId,"DEBT",body);}
 
