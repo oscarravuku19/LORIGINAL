@@ -62,6 +62,7 @@ public class ApiController {
  @PutMapping("/shops/{shopId}/settings")
  public Map<String,Object> updateSettings(@PathVariable UUID shopId,@Valid @RequestBody ShopSettingsRequest body){
   requireShop(shopId);
+  ensureShopSettings(shopId);
   if(body.highBorrowingThreshold()==null || body.highBorrowingThreshold().compareTo(new BigDecimal("1.00"))<0 || body.highBorrowingThreshold().compareTo(new BigDecimal("100000000.00"))>0)
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Threshold must be between R1 and R100,000,000");
   jdbc.update("UPDATE shop_settings SET high_borrowing_threshold=? WHERE shop_id=?",body.highBorrowingThreshold(),shopId);
