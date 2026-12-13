@@ -32,7 +32,14 @@ public class ApiController {
          WHERE c.shop_id=? AND c.archived_at IS NULL GROUP BY c.id) balances
    """,shopId);
   Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE shop_id=? AND archived_at IS NULL",Integer.class,shopId);
-  return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",0);
+  Integer overdueCount=jdbc.queryForObject("SELECT COUNT(DISTINCT customer_id) FROM ("+overdueSql()+") overdue",Integer.class,shopId,shopId);
+  return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",overdueCount==null?0:overdueCount);
+ }
+
+ @GetMapping("/shops/{shopId}/overdue")
+ public List<Map<String,Object>> overdue(@PathVariable UUID shopId){
+  requireShop(shopId);
+  return jdbc.queryForList(overdueSql()+" ORDER BY oldest_due_date ASC, lower(name) ASC",shopId,shopId);
  }
 
  @GetMapping("/shops/{shopId}/customers")
@@ -118,8 +125,31 @@ public class ApiController {
   requireCustomer(shopId,customerId);
   if(body.amount()==null||body.amount().signum()<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount must be greater than zero");
   UUID id=UUID.randomUUID();
-  jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description) VALUES (?,?,?,?,?,?)",id,shopId,customerId,type,body.amount(),body.description().trim());
+  jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description,due_date) VALUES (?,?,?,?,?,?,CASE WHEN ?='DEBT' THEN CURRENT_DATE + 30 ELSE NULL END)",id,shopId,customerId,type,body.amount(),body.description().trim(),type);
   return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\" FROM debt_ledger WHERE id=?",id);
+ }
+ private String overdueSql(){
+  return """
+   WITH debt_rows AS (
+    SELECT l.customer_id,c.name,c.phone,l.amount,l.due_date,l.created_at,
+     COALESCE(SUM(l.amount) OVER (PARTITION BY l.customer_id ORDER BY l.created_at,l.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS debt_before,
+     SUM(l.amount) OVER (PARTITION BY l.customer_id ORDER BY l.created_at,l.id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS debt_after
+    FROM debt_ledger l JOIN customers c ON c.id=l.customer_id AND c.shop_id=l.shop_id
+    WHERE l.shop_id=? AND l.entry_type='DEBT' AND l.due_date IS NOT NULL AND c.archived_at IS NULL
+   ), paid AS (
+    SELECT customer_id,COALESCE(SUM(amount),0) AS repaid
+    FROM debt_ledger WHERE shop_id=? AND entry_type='REPAYMENT' GROUP BY customer_id
+   ), overdue_items AS (
+    SELECT d.customer_id,d.name,d.phone,d.due_date,
+     GREATEST(0,d.debt_after-GREATEST(d.debt_before,COALESCE(p.repaid,0))) AS overdue_amount
+    FROM debt_rows d LEFT JOIN paid p ON p.customer_id=d.customer_id
+    WHERE d.due_date < CURRENT_DATE
+   )
+   SELECT customer_id AS id,name,phone,SUM(overdue_amount) AS overdue_amount,
+    MIN(due_date) FILTER (WHERE overdue_amount>0) AS oldest_due_date,
+    (CURRENT_DATE-MIN(due_date) FILTER (WHERE overdue_amount>0))::integer AS days_overdue
+   FROM overdue_items GROUP BY customer_id,name,phone HAVING SUM(overdue_amount)>0
+   """;
  }
  private void requireShop(UUID id){
   Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM shops WHERE id=?",Integer.class,id);
