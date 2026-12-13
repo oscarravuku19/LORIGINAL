@@ -32,7 +32,7 @@ public class ApiController {
          WHERE c.shop_id=? AND c.archived_at IS NULL GROUP BY c.id) balances
    """,shopId);
   Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE shop_id=? AND archived_at IS NULL",Integer.class,shopId);
-  Integer overdueCount=jdbc.queryForObject("SELECT COUNT(DISTINCT customer_id) FROM ("+overdueSql()+") overdue",Integer.class,shopId,shopId);
+  Integer overdueCount=jdbc.queryForObject("SELECT COUNT(*) FROM ("+overdueSql()+") overdue",Integer.class,shopId,shopId);
   return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",overdueCount==null?0:overdueCount);
  }
 
@@ -147,7 +147,7 @@ public class ApiController {
    )
    SELECT customer_id AS id,name,phone,SUM(overdue_amount) AS overdue_amount,
     MIN(due_date) FILTER (WHERE overdue_amount>0) AS oldest_due_date,
-    (CURRENT_DATE-MIN(due_date) FILTER (WHERE overdue_amount>0))::integer AS days_overdue
+    (CURRENT_DATE-(MIN(due_date) FILTER (WHERE overdue_amount>0)))::integer AS days_overdue
    FROM overdue_items GROUP BY customer_id,name,phone HAVING SUM(overdue_amount)>0
    """;
  }
