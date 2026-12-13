@@ -83,7 +83,7 @@ public class ApiController {
  @GetMapping("/shops/{shopId}/customers/{customerId}/transactions")
  public List<Map<String,Object>> transactions(@PathVariable UUID shopId,@PathVariable UUID customerId){
   requireCustomer(shopId,customerId);
-  return jdbc.queryForList("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\" FROM debt_ledger WHERE shop_id=? AND customer_id=? ORDER BY created_at DESC",shopId,customerId);
+  return jdbc.queryForList("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\"  ,due_date AS "dueDate" FROM debt_ledger WHERE shop_id=? AND customer_id=? ORDER BY created_at DESC",shopId,customerId);
  }
 
  @GetMapping("/shops/{shopId}/customers/{customerId}/statement")
@@ -93,7 +93,7 @@ public class ApiController {
   Map<String,Object> customer=jdbc.queryForMap(
    "SELECT id,name,phone FROM customers WHERE shop_id=? AND id=? AND archived_at IS NULL",shopId,customerId);
   List<Map<String,Object>> entries=jdbc.queryForList("""
-   SELECT id,entry_type AS type,amount,description,created_at AS "createdAt"
+   SELECT id,entry_type AS type,amount,description,created_at AS "createdAt",due_date AS "dueDate"
    FROM debt_ledger
    WHERE shop_id=? AND customer_id=?
    ORDER BY created_at ASC,id ASC
@@ -126,7 +126,7 @@ public class ApiController {
   if(body.amount()==null||body.amount().signum()<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount must be greater than zero");
   UUID id=UUID.randomUUID();
   jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description,due_date) VALUES (?,?,?,?,?,?,CASE WHEN ?='DEBT' THEN CURRENT_DATE + 30 ELSE NULL END)",id,shopId,customerId,type,body.amount(),body.description().trim(),type);
-  return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\" FROM debt_ledger WHERE id=?",id);
+  return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\",due_date AS \"dueDate\" FROM debt_ledger WHERE id=?",id);
  }
  private String overdueSql(){
   return """
