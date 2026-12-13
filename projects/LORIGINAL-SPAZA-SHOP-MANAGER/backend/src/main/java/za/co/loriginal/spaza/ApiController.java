@@ -2,6 +2,7 @@ package za.co.loriginal.spaza;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
@@ -19,7 +20,7 @@ public class ApiController {
  private final JdbcTemplate jdbc;
  public ApiController(JdbcTemplate jdbc){this.jdbc=jdbc;}
  public record CustomerRequest(@NotBlank @Size(max=160) String name,@Size(max=40) String phone,String notes){}
- public record ShopSettingsRequest(@DecimalMin("1.00") BigDecimal highBorrowingThreshold){}
+ public record ShopSettingsRequest(@DecimalMin("1.00") BigDecimal highBorrowingThreshold,@NotBlank @Size(max=10) String shopNickname,@NotBlank @Size(max=160) String shopName,@Size(max=160) String ownerName,@Size(max=40) String ownerPhone,@Email @Size(max=254) String ownerEmail){}
  public record CustomerUpdateRequest(@NotBlank @Size(max=160) String name,@Size(max=40) String phone,String notes){}
  public record LedgerRequest(@DecimalMin("0.01") BigDecimal amount,@NotBlank @Size(max=500) String description){}
 
@@ -56,8 +57,11 @@ public class ApiController {
  public Map<String,Object> settings(@PathVariable UUID shopId){
   requireShop(shopId);
   ensureShopSettings(shopId);
-  BigDecimal value=jdbc.queryForObject("SELECT high_borrowing_threshold FROM shop_settings WHERE shop_id=?",BigDecimal.class,shopId);
-  return Map.of("highBorrowingThreshold",value);
+  Map<String,Object> row=jdbc.queryForMap("""
+   SELECT ss.high_borrowing_threshold,sh.shop_nickname,sh.name AS shop_name,ss.owner_name,ss.owner_phone,ss.owner_email
+   FROM shop_settings ss JOIN shops sh ON sh.id=ss.shop_id WHERE ss.shop_id=?
+   """,shopId);
+  Map<String,Object> result=new LinkedHashMap<>();result.put("highBorrowingThreshold",row.get("high_borrowing_threshold"));result.put("shopNickname",row.get("shop_nickname"));result.put("shopName",row.get("shop_name"));result.put("ownerName",row.get("owner_name"));result.put("ownerPhone",row.get("owner_phone"));result.put("ownerEmail",row.get("owner_email"));return result;
  }
  @PutMapping("/shops/{shopId}/settings")
  public Map<String,Object> updateSettings(@PathVariable UUID shopId,@Valid @RequestBody ShopSettingsRequest body){
@@ -65,7 +69,10 @@ public class ApiController {
   ensureShopSettings(shopId);
   if(body.highBorrowingThreshold()==null || body.highBorrowingThreshold().compareTo(new BigDecimal("1.00"))<0 || body.highBorrowingThreshold().compareTo(new BigDecimal("100000000.00"))>0)
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Threshold must be between R1 and R100,000,000");
-  jdbc.update("UPDATE shop_settings SET high_borrowing_threshold=? WHERE shop_id=?",body.highBorrowingThreshold(),shopId);
+  if(body.shopNickname()==null||body.shopNickname().trim().isEmpty()||body.shopNickname().trim().length()>10)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Shop nickname is required and must be 10 characters or fewer");
+  if(body.shopName()==null||body.shopName().trim().isEmpty())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Shop name is required");
+  jdbc.update("UPDATE shop_settings SET high_borrowing_threshold=?,owner_name=?,owner_phone=?,owner_email=?,updated_at=CURRENT_TIMESTAMP WHERE shop_id=?",body.highBorrowingThreshold(),blankToNull(body.ownerName()),blankToNull(body.ownerPhone()),blankToNull(body.ownerEmail()),shopId);
+  jdbc.update("UPDATE shops SET name=?,shop_nickname=? WHERE id=?",body.shopName().trim(),body.shopNickname().trim(),shopId);
   return settings(shopId);
  }
  @GetMapping("/shops/{shopId}/customers")
@@ -165,6 +172,7 @@ public class ApiController {
   jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description,due_date) VALUES (?,?,?,?,?,?,CASE WHEN ?='DEBT' THEN CURRENT_DATE + 30 ELSE NULL END)",id,shopId,customerId,type,body.amount(),body.description().trim(),type);
   return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\",due_date AS \"dueDate\" FROM debt_ledger WHERE id=?",id);
  }
+ private String blankToNull(String value){return value==null||value.trim().isEmpty()?null:value.trim();}
  private void ensureShopSettings(UUID shopId){
   jdbc.update("INSERT INTO shop_settings(shop_id) VALUES (?) ON CONFLICT (shop_id) DO NOTHING",shopId);
  }
