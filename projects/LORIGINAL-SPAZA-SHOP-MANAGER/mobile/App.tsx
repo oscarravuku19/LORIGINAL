@@ -34,8 +34,17 @@ export default function App(){
    const rows=statement.transactions.map(entry=>`<tr><td>${esc(date(entry.createdAt))}</td><td>${esc(entry.type==="REPAYMENT"?"Payment":entry.type==="DEBT"?"Credit purchase":"Adjustment")}</td><td>${esc(entry.description)}</td><td class="amount">${entry.type==="REPAYMENT"?"− ":"+"}${money(entry.amount)}</td></tr>`).join("");
    const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Arial,sans-serif;color:#222;padding:28px}h1{margin-bottom:4px}h2{margin-top:28px}p{margin:5px 0;color:#555}.meta{margin:22px 0}.summary{background:#f2eee7;padding:16px;border-radius:8px;margin:20px 0}.summary strong{font-size:22px}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}th,td{padding:10px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:#f2eee7}.amount{text-align:right;white-space:nowrap}.footer{margin-top:30px;font-size:10px;color:#777}</style></head><body><h1>${esc(statement.shopName)}</h1><p>Customer account statement</p><div class="meta"><strong>Customer:</strong> ${esc(statement.customer.name)}<br><strong>Phone:</strong> ${esc(statement.customer.phone||"Not supplied")}<br><strong>Statement generated:</strong> ${esc(date(statement.generatedAt))}<br><strong>Period:</strong> All transactions</div><div class="summary"><p>Opening balance</p><strong>${money(statement.openingBalance)}</strong><p style="margin-top:14px">Closing balance</p><strong>${money(statement.closingBalance)}</strong></div><h2>Transaction history</h2><table><thead><tr><th>Date</th><th>Type</th><th>Description</th><th class="amount">Amount</th></tr></thead><tbody>${rows||'<tr><td colspan="4">No transactions recorded.</td></tr>'}</tbody></table><p class="footer">This statement reflects transactions recorded in the shop account at the time it was generated.</p></body></html>`;
    const file=await Print.printToFileAsync({html});
-   if(await Sharing.isAvailableAsync())await Sharing.shareAsync(file.uri,{mimeType:"application/pdf",dialogTitle:"Share customer statement",UTI:"com.adobe.pdf"});
-   else Alert.alert("PDF ready","The statement PDF was created, but sharing is unavailable on this device.");
+   if(await Sharing.isAvailableAsync()){
+    try{
+     await Sharing.shareAsync(file.uri,{mimeType:"application/pdf",dialogTitle:"Share customer statement",UTI:"com.adobe.pdf"});
+    }catch(shareError){
+     if(Platform.OS!=="android")throw shareError;
+     Alert.alert("PDF ready","Android could not share the generated file. The print screen will open; choose Save as PDF to save or share the statement.");
+     await Print.printAsync({html});
+    }
+   }else{
+    await Print.printAsync({html});
+   }
   }catch(e){Alert.alert("Statement failed",e instanceof Error?e.message:String(e));}
   finally{setStatementLoading(false);}
  }
