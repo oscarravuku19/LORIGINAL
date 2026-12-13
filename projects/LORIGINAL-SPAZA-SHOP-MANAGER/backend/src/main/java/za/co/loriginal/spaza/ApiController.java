@@ -24,9 +24,15 @@ public class ApiController {
  @GetMapping("/shops/{shopId}/dashboard")
  public Map<String,Object> dashboard(@PathVariable UUID shopId){
   requireShop(shopId);
-  BigDecimal total=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN entry_type='DEBT' THEN amount WHEN entry_type='REPAYMENT' THEN -amount ELSE amount END),0) FROM debt_ledger WHERE shop_id=?",BigDecimal.class,shopId);
+  Map<String,Object> totals=jdbc.queryForMap("""
+   SELECT COALESCE(SUM(GREATEST(balance,0)),0) AS total_outstanding,
+          COALESCE(SUM(GREATEST(-balance,0)),0) AS total_credit
+   FROM (SELECT c.id,COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0) AS balance
+         FROM customers c LEFT JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
+         WHERE c.shop_id=? AND c.archived_at IS NULL GROUP BY c.id) balances
+   """,shopId);
   Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE shop_id=? AND archived_at IS NULL",Integer.class,shopId);
-  return Map.of("totalOutstanding",total==null?BigDecimal.ZERO:total,"customerCount",count==null?0:count,"overdueCount",0);
+  return Map.of("totalOutstanding",totals.get("total_outstanding"),"totalCustomerCredit",totals.get("total_credit"),"customerCount",count==null?0:count,"overdueCount",0);
  }
 
  @GetMapping("/shops/{shopId}/customers")
@@ -35,7 +41,8 @@ public class ApiController {
   String order=switch(sort){case "NAME_DESC"->"lower(c.name) DESC";case "BALANCE_DESC"->"balance DESC,lower(c.name)";case "BALANCE_ASC"->"balance ASC,lower(c.name)";case "RECENT"->"last_activity DESC NULLS LAST";default->"lower(c.name) ASC";};
   String sql="""
    SELECT c.id,c.name,c.phone,c.notes,
-   COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0) AS balance,
+   GREATEST(COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0),0) AS balance,
+   GREATEST(-COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0),0) AS credit_balance,
    MAX(l.created_at) AS last_activity
    FROM customers c LEFT JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
    WHERE c.shop_id=? AND c.archived_at IS NULL AND (lower(c.name) LIKE lower(?) OR COALESCE(c.phone,'') LIKE ?)
@@ -56,7 +63,8 @@ public class ApiController {
   requireShop(shopId);
   List<Map<String,Object>> rows=jdbc.queryForList("""
    SELECT c.id,c.name,c.phone,c.notes,
-   COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0) AS balance,
+   GREATEST(COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0),0) AS balance,
+   GREATEST(-COALESCE(SUM(CASE WHEN l.entry_type='DEBT' THEN l.amount WHEN l.entry_type='REPAYMENT' THEN -l.amount ELSE l.amount END),0),0) AS credit_balance,
    MAX(l.created_at) AS last_activity
    FROM customers c LEFT JOIN debt_ledger l ON l.customer_id=c.id AND l.shop_id=c.shop_id
    WHERE c.shop_id=? AND c.id=? AND c.archived_at IS NULL GROUP BY c.id
