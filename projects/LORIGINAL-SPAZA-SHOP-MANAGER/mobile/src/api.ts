@@ -3,6 +3,7 @@ export type Customer = { id:string; name:string; phone?:string|null; notes?:stri
 export type LedgerEntry = { id:string; type:"DEBT"|"REPAYMENT"|"ADJUSTMENT"; amount:number; description:string; createdAt:string; dueDate?:string|null };
 export type OverdueCustomer = { id:string; name:string; phone?:string|null; overdue_amount:number; oldest_due_date:string; days_overdue:number };
 export type HighBorrowingCustomer = { id:string; name:string; phone?:string|null; balance:number };
+export type ShopSettings = { highBorrowingThreshold:number };
 export type CustomerStatement = { shopName:string; customer:{id:string;name:string;phone?:string|null}; generatedAt:string; openingBalance:number; closingBalance:number; transactions:LedgerEntry[] };
 async function request<T>(path:string, init?:RequestInit):Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {...init, headers:{"Content-Type":"application/json",...(init?.headers||{})}});
@@ -16,8 +17,12 @@ export const api = {
   customers:(search="",sort="NAME_ASC")=>request<Customer[]>(`${base}/customers?search=${encodeURIComponent(search)}&sort=${sort}`),
   overdue:()=>request<OverdueCustomer[]>(`${base}/overdue`),
   highBorrowing:()=>request<HighBorrowingCustomer[]>(`${base}/high-borrowing`),
+  settings:()=>request<ShopSettings>(`${base}/settings`),
+  updateSettings:(body:ShopSettings)=>request<ShopSettings>(`${base}/settings`,{method:"PUT",body:JSON.stringify(body)}),
   createCustomer:(body:{name:string;phone?:string})=>request<Customer>(`${base}/customers`,{method:"POST",body:JSON.stringify(body)}),
   customer:(id:string)=>request<Customer>(`${base}/customers/${id}`),
+  updateCustomer:(id:string,body:{name:string;phone?:string;notes?:string})=>request<Customer>(`${base}/customers/${id}`,{method:"PUT",body:JSON.stringify(body)}),
+  archiveCustomer:(id:string)=>request<void>(`${base}/customers/${id}`,{method:"DELETE"}),
   transactions:(id:string)=>request<LedgerEntry[]>(`${base}/customers/${id}/transactions`),
   statement:(id:string)=>request<CustomerStatement>(`${base}/customers/${id}/statement`),
   addDebt:(id:string,body:{amount:number;description:string})=>request<LedgerEntry>(`${base}/customers/${id}/debts`,{method:"POST",body:JSON.stringify(body)}),
