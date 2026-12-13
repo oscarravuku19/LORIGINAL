@@ -1,5 +1,5 @@
 import { API_BASE_URL, DEMO_SHOP_ID } from "./config";
-export type Customer = { id:string; name:string; phone?:string|null; notes?:string|null; balance:number; last_activity?:string|null };
+export type Customer = { id:string; name:string; phone?:string|null; notes?:string|null; balance:number; credit_balance:number; last_activity?:string|null };
 export type LedgerEntry = { id:string; type:"DEBT"|"REPAYMENT"|"ADJUSTMENT"; amount:number; description:string; createdAt:string };
 async function request<T>(path:string, init?:RequestInit):Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {...init, headers:{"Content-Type":"application/json",...(init?.headers||{})}});
@@ -9,7 +9,7 @@ async function request<T>(path:string, init?:RequestInit):Promise<T> {
 }
 const base = `/api/v1/shops/${DEMO_SHOP_ID}`;
 export const api = {
-  dashboard:()=>request<{totalOutstanding:number;customerCount:number;overdueCount:number}>(`${base}/dashboard`),
+  dashboard:()=>request<{totalOutstanding:number;totalCustomerCredit:number;customerCount:number;overdueCount:number}>(`${base}/dashboard`),
   customers:(search="",sort="NAME_ASC")=>request<Customer[]>(`${base}/customers?search=${encodeURIComponent(search)}&sort=${sort}`),
   createCustomer:(body:{name:string;phone?:string})=>request<Customer>(`${base}/customers`,{method:"POST",body:JSON.stringify(body)}),
   customer:(id:string)=>request<Customer>(`${base}/customers/${id}`),
