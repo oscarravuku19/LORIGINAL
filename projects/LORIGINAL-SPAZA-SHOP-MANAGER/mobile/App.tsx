@@ -1,6 +1,8 @@
 import React,{useCallback,useEffect,useMemo,useState} from "react";
 import {ActivityIndicator,Alert,FlatList,KeyboardAvoidingView,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import {StatusBar} from "expo-status-bar";
+import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
 import {api,Customer,LedgerEntry} from "./src/api";
 import {useAppTheme} from "./src/theme";
 type Sort="NAME_ASC"|"NAME_DESC"|"BALANCE_DESC"|"BALANCE_ASC"|"RECENT";
@@ -11,7 +13,7 @@ export default function App(){
  const {colors,dark}=useAppTheme(),{width}=useWindowDimensions(),wide=width>=720;
  const [customers,setCustomers]=useState<Customer[]>([]),[selected,setSelected]=useState<Customer|null>(null),[history,setHistory]=useState<LedgerEntry[]>([]);
  const [summary,setSummary]=useState({totalOutstanding:0,totalCustomerCredit:0,customerCount:0,overdueCount:0}),[search,setSearch]=useState(""),[sort,setSort]=useState<Sort>("NAME_ASC");
- const [loading,setLoading]=useState(true),[error,setError]=useState(""),[modal,setModal]=useState<ModalType>(null),[debtFilter,setDebtFilter]=useState<"ALL"|"OWING"|"SETTLED">("ALL");
+ const [loading,setLoading]=useState(true),[error,setError]=useState(""),[modal,setModal]=useState<ModalType>(null),[debtFilter,setDebtFilter]=useState<"ALL"|"OWING"|"SETTLED">("ALL"),[statementLoading,setStatementLoading]=useState(false);
  const [name,setName]=useState(""),[phone,setPhone]=useState(""),[amount,setAmount]=useState(""),[description,setDescription]=useState("");
  const s=useMemo(()=>styles(colors),[colors]);
  const refresh=useCallback(async()=>{
@@ -22,10 +24,25 @@ export default function App(){
  useEffect(()=>{setLoading(true);refresh();},[search,sort]);
  async function openCustomer(c:Customer){try{const [fresh,tx]=await Promise.all([api.customer(c.id),api.transactions(c.id)]);setSelected(fresh);setHistory(tx);}catch(e){Alert.alert("Error",String(e));}}
  async function saveCustomer(){if(!name.trim())return Alert.alert("Name required","Enter customer name.");try{await api.createCustomer({name:name.trim(),phone:phone.trim()||undefined});setName("");setPhone("");setModal(null);await refresh();}catch(e){Alert.alert("Save failed",String(e));}}
+ async function shareStatement(){
+  if(!selected||statementLoading)return;
+  setStatementLoading(true);
+  try{
+   const statement=await api.statement(selected.id);
+   const esc=(value:unknown)=>String(value??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+   const date=(value:string)=>new Date(value).toLocaleString("en-ZA");
+   const rows=statement.transactions.map(entry=>`<tr><td>${esc(date(entry.createdAt))}</td><td>${esc(entry.type==="REPAYMENT"?"Payment":entry.type==="DEBT"?"Credit purchase":"Adjustment")}</td><td>${esc(entry.description)}</td><td class="amount">${entry.type==="REPAYMENT"?"− ":"+"}${money(entry.amount)}</td></tr>`).join("");
+   const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Arial,sans-serif;color:#222;padding:28px}h1{margin-bottom:4px}h2{margin-top:28px}p{margin:5px 0;color:#555}.meta{margin:22px 0}.summary{background:#f2eee7;padding:16px;border-radius:8px;margin:20px 0}.summary strong{font-size:22px}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}th,td{padding:10px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:#f2eee7}.amount{text-align:right;white-space:nowrap}.footer{margin-top:30px;font-size:10px;color:#777}</style></head><body><h1>${esc(statement.shopName)}</h1><p>Customer account statement</p><div class="meta"><strong>Customer:</strong> ${esc(statement.customer.name)}<br><strong>Phone:</strong> ${esc(statement.customer.phone||"Not supplied")}<br><strong>Statement generated:</strong> ${esc(date(statement.generatedAt))}<br><strong>Period:</strong> All transactions</div><div class="summary"><p>Opening balance</p><strong>${money(statement.openingBalance)}</strong><p style="margin-top:14px">Closing balance</p><strong>${money(statement.closingBalance)}</strong></div><h2>Transaction history</h2><table><thead><tr><th>Date</th><th>Type</th><th>Description</th><th class="amount">Amount</th></tr></thead><tbody>${rows||'<tr><td colspan="4">No transactions recorded.</td></tr>'}</tbody></table><p class="footer">This statement reflects transactions recorded in the shop account at the time it was generated.</p></body></html>`;
+   const file=await Print.printToFileAsync({html});
+   if(await Sharing.isAvailableAsync())await Sharing.shareAsync(file.uri,{mimeType:"application/pdf",dialogTitle:"Share customer statement",UTI:"com.adobe.pdf"});
+   else Alert.alert("PDF ready","The statement PDF was created, but sharing is unavailable on this device.");
+  }catch(e){Alert.alert("Statement failed",e instanceof Error?e.message:String(e));}
+  finally{setStatementLoading(false);}
+ }
  async function saveTransaction(){if(!selected)return;const n=Number(amount.replace(",","."));if(!Number.isFinite(n)||n<=0)return Alert.alert("Invalid amount","Enter an amount greater than zero.");if(!description.trim())return Alert.alert("Description required","Describe the transaction.");try{const body={amount:n,description:description.trim()};if(modal==="debt")await api.addDebt(selected.id,body);else await api.addRepayment(selected.id,body);setAmount("");setDescription("");setModal(null);await refresh();}catch(e){Alert.alert("Save failed",String(e));}}
  const visibleCustomers=useMemo(()=>customers.filter(c=>debtFilter==="ALL"||(debtFilter==="OWING"?Number(c.balance)>0:Number(c.balance)<=0)),[customers,debtFilter]);
  const tx=(item:LedgerEntry)=><View key={item.id} style={s.tx}><View style={{flex:1}}><Text style={s.txTitle}>{item.description}</Text><Text style={s.muted}>{new Date(item.createdAt).toLocaleString()}</Text></View><Text style={[s.txAmount,{color:item.type==="REPAYMENT"?colors.green:colors.text}]}>{item.type==="REPAYMENT"?"− ":"+"}{money(item.amount)}</Text></View>;
- const detail=selected?<View style={s.detail}><Text style={s.h2}>{selected.name}</Text><Text style={s.muted}>{selected.phone||"No phone number"}</Text><Text style={s.muted}>Outstanding debt</Text><Text style={s.bigBalance}>{money(selected.balance)}</Text><Text style={s.muted}>Customer credit / overpayment</Text><Text style={{color:colors.green,fontSize:20,fontWeight:"900",marginTop:4,marginBottom:14}}>{money(selected.credit_balance)}</Text><View style={s.actions}><Pressable style={s.primary} onPress={()=>setModal("debt")}><Text style={s.primaryText}>+ Add debt</Text></Pressable><Pressable style={s.secondary} onPress={()=>setModal("repayment")}><Text style={s.secondaryText}>Record repayment</Text></Pressable></View><Text style={s.h2}>Account history</Text><ScrollView>{history.map(tx)}</ScrollView></View>:<Text style={s.empty}>Select a customer to see their account history.</Text>;
+ const detail=selected?<View style={s.detail}><Text style={s.h2}>{selected.name}</Text><Text style={s.muted}>{selected.phone||"No phone number"}</Text><Text style={s.muted}>Outstanding debt</Text><Text style={s.bigBalance}>{money(selected.balance)}</Text><Text style={s.muted}>Customer credit / overpayment</Text><Text style={{color:colors.green,fontSize:20,fontWeight:"900",marginTop:4,marginBottom:14}}>{money(selected.credit_balance)}</Text><View style={s.actions}><Pressable style={s.primary} onPress={()=>setModal("debt")}><Text style={s.primaryText}>+ Add debt</Text></Pressable><Pressable style={s.secondary} onPress={()=>setModal("repayment")}><Text style={s.secondaryText}>Record repayment</Text></Pressable></View><Pressable style={[s.secondary,{alignSelf:"flex-start",marginBottom:16,opacity:statementLoading?0.6:1}]} disabled={statementLoading} onPress={shareStatement}><Text style={s.secondaryText}>{statementLoading?"Preparing PDF…":"Share / print statement"}</Text></Pressable><Text style={s.h2}>Account history</Text><ScrollView>{history.map(tx)}</ScrollView></View>:<Text style={s.empty}>Select a customer to see their account history.</Text>;
  return <SafeAreaView style={s.safe}><StatusBar style={dark?"light":"dark"}/><View style={[s.page,wide&&s.wide]}>
   <View style={s.header}><View><Text style={s.brand}>LORIGINAL</Text><Text style={s.title}>Spaza Shop Manager</Text></View><View style={s.logo}><Text style={s.logoText}>SM</Text></View></View>
   {!!error&&<Pressable onPress={refresh} style={s.error}><Text style={{color:"#fff"}}>{error} · Tap to retry</Text></Pressable>}
