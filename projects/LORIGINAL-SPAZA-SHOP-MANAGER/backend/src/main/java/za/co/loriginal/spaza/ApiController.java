@@ -55,6 +55,7 @@ public class ApiController {
  @GetMapping("/shops/{shopId}/settings")
  public Map<String,Object> settings(@PathVariable UUID shopId){
   requireShop(shopId);
+  ensureShopSettings(shopId);
   return jdbc.queryForMap("SELECT high_borrowing_threshold AS highBorrowingThreshold FROM shop_settings WHERE shop_id=?",shopId);
  }
  @PutMapping("/shops/{shopId}/settings")
@@ -162,7 +163,11 @@ public class ApiController {
   jdbc.update("INSERT INTO debt_ledger(id,shop_id,customer_id,entry_type,amount,description,due_date) VALUES (?,?,?,?,?,?,CASE WHEN ?='DEBT' THEN CURRENT_DATE + 30 ELSE NULL END)",id,shopId,customerId,type,body.amount(),body.description().trim(),type);
   return jdbc.queryForMap("SELECT id,entry_type AS type,amount,description,created_at AS \"createdAt\",due_date AS \"dueDate\" FROM debt_ledger WHERE id=?",id);
  }
+ private void ensureShopSettings(UUID shopId){
+  jdbc.update("INSERT INTO shop_settings(shop_id) VALUES (?) ON CONFLICT (shop_id) DO NOTHING",shopId);
+ }
  private BigDecimal highBorrowingThreshold(UUID shopId){
+  ensureShopSettings(shopId);
   return jdbc.queryForObject("SELECT high_borrowing_threshold FROM shop_settings WHERE shop_id=?",BigDecimal.class,shopId);
  }
  private String highBorrowingSql(){
