@@ -33,9 +33,18 @@ public class AuthController {
   String email=body.email().trim().toLowerCase(java.util.Locale.ROOT);
   if(jdbc.queryForObject("SELECT COUNT(*) FROM owner_accounts WHERE email=?",Integer.class,email)>0)
    throw new ResponseStatusException(HttpStatus.CONFLICT,"An account with this email already exists");
-  UUID user=UUID.randomUUID(),shop=UUID.randomUUID();
+  UUID user=UUID.randomUUID();
   jdbc.update("INSERT INTO owner_accounts(id,email,password_hash,owner_name) VALUES (?,?,?,?)",user,email,passwords.encode(body.password()),body.ownerName().trim());
-  jdbc.update("INSERT INTO shops(id,name) VALUES (?,?)",shop,body.shopName().trim());
+  UUID legacyShop=UUID.fromString("11111111-1111-4111-8111-111111111111");
+  var legacy=jdbc.query("SELECT id FROM shops WHERE id=? FOR UPDATE",(rs,n)->rs.getObject(1,UUID.class),legacyShop);
+  UUID shop;
+  if(!legacy.isEmpty()&&jdbc.queryForObject("SELECT COUNT(*) FROM shop_memberships WHERE shop_id=?",Integer.class,legacyShop)==0){
+   shop=legacyShop;
+   jdbc.update("UPDATE shops SET name=? WHERE id=?",body.shopName().trim(),shop);
+  }else{
+   shop=UUID.randomUUID();
+   jdbc.update("INSERT INTO shops(id,name) VALUES (?,?)",shop,body.shopName().trim());
+  }
   jdbc.update("INSERT INTO shop_memberships(user_id,shop_id,role) VALUES (?,?,'OWNER')",user,shop);
   jdbc.update("INSERT INTO shop_settings(shop_id,owner_name,owner_email) VALUES (?,?,?)",shop,body.ownerName().trim(),email);
   return response(user,shop,sessions.create(user));
