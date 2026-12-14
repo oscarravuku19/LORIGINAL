@@ -6,7 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -60,7 +60,8 @@ public class AuthController {
   return response(user,shop,sessions.create(user));
  }
  @GetMapping("/me")
- public Map<String,Object> me(Authentication auth){
+ public Map<String,Object> me(){
+  var auth=SecurityContextHolder.getContext().getAuthentication();
   if(auth==null||auth.getName()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");
   return profile(UUID.fromString(auth.getName()));
  }
