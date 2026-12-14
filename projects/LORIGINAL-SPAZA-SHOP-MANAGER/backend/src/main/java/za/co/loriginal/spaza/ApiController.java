@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -15,7 +17,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v1")
-@CrossOrigin(origins="*")
 public class ApiController {
  private final JdbcTemplate jdbc;
  public ApiController(JdbcTemplate jdbc){this.jdbc=jdbc;}
@@ -214,8 +215,14 @@ public class ApiController {
    """;
  }
  private void requireShop(UUID id){
-  Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM shops WHERE id=?",Integer.class,id);
-  if(n==null||n==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Shop not found");
+  Authentication auth=SecurityContextHolder.getContext().getAuthentication();
+  if(auth==null||auth.getPrincipal()==null||"anonymousUser".equals(auth.getPrincipal()))
+   throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");
+  UUID user;
+  try{user=UUID.fromString(auth.getName());}
+  catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");}
+  Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM shop_memberships WHERE user_id=? AND shop_id=?",Integer.class,user,id);
+  if(n==null||n==0)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"You do not have access to this shop");
  }
  private void requireCustomer(UUID shop,UUID customer){
   Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE id=? AND shop_id=? AND archived_at IS NULL",Integer.class,customer,shop);
