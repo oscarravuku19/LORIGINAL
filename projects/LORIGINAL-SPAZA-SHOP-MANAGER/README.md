@@ -54,20 +54,21 @@ npx expo start
 Scan the QR code with Expo Go. For Android emulator, press `a`.
 
 ## First use
-A demo shop named "My Spaza Shop" is created by the migration. Add a customer, open their profile, add debt entries, and record repayments. Balances are calculated from the ledger.
+The app opens on owner sign-in. Choose **Create account** to register an owner email, password (at least 10 characters), owner name and shop name. The first account on a database claims the seeded legacy shop so existing local records remain attached; each later registration receives a separate shop. Sign in on another device with the same owner credentials to access the same shop.
 
-## API
-- `GET /api/v1/shops/{shopId}/dashboard`
-- `GET /api/v1/shops/{shopId}/customers?search=&sort=NAME_ASC`
-- `POST /api/v1/shops/{shopId}/customers`
-- `GET /api/v1/shops/{shopId}/customers/{customerId}`
-- `GET /api/v1/shops/{shopId}/customers/{customerId}/transactions`
-- `POST /api/v1/shops/{shopId}/customers/{customerId}/debts`
-- `POST /api/v1/shops/{shopId}/customers/{customerId}/repayments`
+The mobile app stores its session token in Expo SecureStore. Sessions expire after 30 days. Sign out from Settings → Sign-in options.
 
-Demo shop ID: `11111111-1111-4111-8111-111111111111`
+## API configuration
+For local Android emulator development, the default API is `http://10.0.2.2:8080`. For a physical device, set `EXPO_PUBLIC_API_URL` to the computer's LAN URL while testing. For release builds, it must be the hosted API's HTTPS URL.
+
+## Authentication API
+- `POST /api/v1/auth/register`
+- `POST /api/v1/auth/login`
+- `GET /api/v1/auth/me` (Bearer token required)
+- `POST /api/v1/auth/logout`
+
+Shop endpoints are protected by a bearer session token. The backend verifies the authenticated account's shop membership on every shop route; a client-supplied shop ID alone grants no access.
 
 ## Important
-This is a development starter, not ready for real customer records or public deployment. Authentication, owner/employee permissions, offline-first sync, audit logs, idempotency, statements, alerts, backup/restore and deployment hardening still need implementation. See `documentation/SECURITY-AND-DEPLOYMENT.md`.
-
+Authentication and shop-membership checks are now implemented on the private-release branch, but this branch is **not yet production-ready**. Hosting, HTTPS, production database/secrets, backups, rate limiting, account recovery, audit logging, idempotency, POPIA review and full security verification remain. See `documentation/SECURITY-AND-DEPLOYMENT.md`.
 Monthly debt clearance is not automatic. Confirm whether the intended action is a write-off/forgiveness or merely marking a month settled after actual payment before implementing it. Never erase original ledger entries.
