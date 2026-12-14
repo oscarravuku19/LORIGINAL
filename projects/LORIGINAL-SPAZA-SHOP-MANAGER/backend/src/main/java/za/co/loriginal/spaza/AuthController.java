@@ -46,7 +46,7 @@ public class AuthController {
    jdbc.update("INSERT INTO shops(id,name) VALUES (?,?)",shop,body.shopName().trim());
   }
   jdbc.update("INSERT INTO shop_memberships(user_id,shop_id,role) VALUES (?,?,'OWNER')",user,shop);
-  jdbc.update("INSERT INTO shop_settings(shop_id,owner_name,owner_email) VALUES (?,?,?)",shop,body.ownerName().trim(),email);
+  jdbc.update("INSERT INTO shop_settings(shop_id,owner_name,owner_email) VALUES (?,?,?) ON CONFLICT (shop_id) DO UPDATE SET owner_name=EXCLUDED.owner_name,owner_email=EXCLUDED.owner_email,updated_at=CURRENT_TIMESTAMP",shop,body.ownerName().trim(),email);
   return response(user,shop,sessions.create(user));
  }
  @PostMapping("/login")
