@@ -1,0 +1,42 @@
+name: Spaza release checks
+
+on:
+  push:
+    branches: [spaza/private-release]
+    paths:
+      - "projects/LORIGINAL-SPAZA-SHOP-MANAGER/**"
+      - ".github/workflows/spaza-release-checks.yml"
+  pull_request:
+    paths:
+      - "projects/LORIGINAL-SPAZA-SHOP-MANAGER/**"
+      - ".github/workflows/spaza-release-checks.yml"
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Run backend tests
+        working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/backend
+        run: mvn --batch-mode test
+
+  mobile-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile/package.json
+      - name: Install dependencies
+        working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
+        run: npm install
+      - name: TypeScript check
+        working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
+        run: npm run typecheck
