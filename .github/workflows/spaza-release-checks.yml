@@ -36,7 +36,7 @@ jobs:
           cache-dependency-path: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile/package-lock.json
       - name: Install dependencies
         working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
-        run: npm ci
+        run: npm install
       - name: Check Expo dependency compatibility
         working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
         run: npx expo install --check
