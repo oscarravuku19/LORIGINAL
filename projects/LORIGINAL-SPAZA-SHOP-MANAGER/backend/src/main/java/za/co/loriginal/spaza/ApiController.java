@@ -216,7 +216,7 @@ public class ApiController {
  }
  private void requireShop(UUID id){
   Authentication auth=SecurityContextHolder.getContext().getAuthentication();
-  if(auth==null||auth.getPrincipal()==null||"anonymousUser".equals(auth.getPrincipal()))
+  if(auth==null||!auth.isAuthenticated()||auth.getPrincipal()==null||"anonymousUser".equals(auth.getPrincipal()))
    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");
   UUID user;
   try{user=UUID.fromString(auth.getName());}
