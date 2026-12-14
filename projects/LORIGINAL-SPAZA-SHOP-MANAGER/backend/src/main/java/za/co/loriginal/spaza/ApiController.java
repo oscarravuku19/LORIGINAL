@@ -225,6 +225,7 @@ public class ApiController {
   if(n==null||n==0)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"You do not have access to this shop");
  }
  private void requireCustomer(UUID shop,UUID customer){
+  requireShop(shop);
   Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM customers WHERE id=? AND shop_id=? AND archived_at IS NULL",Integer.class,customer,shop);
   if(n==null||n==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Customer not found in this shop");
  }
