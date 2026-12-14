@@ -25,7 +25,7 @@ export default function App(){
  const refresh=useCallback(async()=>{
   try{setError("");const [d,c,hc,o,h,st]=await Promise.all([api.dashboard(),api.customers(search,sort==="OVERDUE"?"NAME_ASC":sort),api.customers("","NAME_ASC"),api.overdue(),api.highBorrowing(),api.settings()]);setSummary(d);setCustomers(c);setHomeCustomers(hc);setOverdueCustomers(o);setHighBorrowingCustomers(h);setThreshold(String(st.highBorrowingThreshold));setShopNickname(st.shopNickname);setShopName(st.shopName);setOwnerName(st.ownerName||"");setOwnerPhone(st.ownerPhone||"");setOwnerEmail(st.ownerEmail||"");
    if(selected){const [fresh,tx]=await Promise.all([api.customer(selected.id),api.transactions(selected.id)]);setSelected(fresh);setHistory(tx);}
-  }catch(e){setError(e instanceof Error?e.message:"Could not connect to API");}finally{setLoading(false);}
+  }catch(e){setError(e instanceof Error?e.message:"Could not connect to API");if(e instanceof Error&&/401|unauthorized|sign in is required/i.test(e.message)){await SecureStore.deleteItemAsync("lft_spaza_session");setAuthToken(null);setShopId(null);setAuthenticated(false);}}finally{setLoading(false);}
  },[search,sort,selected?.id]);
  useEffect(()=>{if(authenticated){setLoading(true);refresh();}},[search,sort,authenticated]);
  useEffect(()=>{(async()=>{try{const token=await SecureStore.getItemAsync("lft_spaza_session");if(token){setAuthToken(token);const profile=await authApi.me();setShopId(profile.shopId);setAuthenticated(true);}}catch{await SecureStore.deleteItemAsync("lft_spaza_session");setAuthToken(null);setShopId(null);}finally{setAuthReady(true);}})();},[]);
