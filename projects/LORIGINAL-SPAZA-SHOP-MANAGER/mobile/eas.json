@@ -6,12 +6,18 @@
   "build": {
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://spaza-shop-manager-api.onrender.com"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://spaza-shop-manager-api.onrender.com"
+      },
       "android": {
         "buildType": "apk"
       }
