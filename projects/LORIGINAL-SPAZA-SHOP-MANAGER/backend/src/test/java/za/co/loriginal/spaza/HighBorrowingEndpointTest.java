@@ -37,7 +37,6 @@ class HighBorrowingEndpointTest {
             "phone", "0123456789",
             "balance", 1250.00
         );
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(shopId))).thenReturn(1);
         when(jdbc.queryForObject(anyString(), eq(BigDecimal.class), eq(shopId))).thenReturn(new BigDecimal("1000.00"));
         when(jdbc.queryForList(anyString(), eq(shopId), eq(new BigDecimal("1000.00")))).thenReturn(List.of(customer));
 
@@ -52,6 +51,21 @@ class HighBorrowingEndpointTest {
         assertTrue(sql.getValue().contains(">= ?"), "The high-borrowing threshold must be configurable");
         assertTrue(sql.getValue().contains("c.archived_at IS NULL"), "Archived customers must be excluded");
         assertTrue(sql.getValue().contains("ORDER BY balance DESC"), "Highest balances must appear first");
+    }
+
+    @Test
+    void rejectsRequestsWithoutAnAuthenticatedOwner() {
+        SecurityContextHolder.clearContext();
+        assertThrows(ResponseStatusException.class, () -> controller.highBorrowing(shopId));
+        verify(jdbc, never()).queryForList(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void rejectsAnOwnerWhoDoesNotBelongToTheRequestedShop() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(userId), eq(shopId))).thenReturn(0);
+        ResponseStatusException error=assertThrows(ResponseStatusException.class, () -> controller.highBorrowing(shopId));
+        assertEquals(403,error.getStatusCode().value());
+        verify(jdbc, never()).queryForList(anyString(), any(Object[].class));
     }
 
     @Test
