@@ -60,7 +60,10 @@ public class AuthController {
   return response(user,shop,sessions.create(user));
  }
  @GetMapping("/me")
- public Map<String,Object> me(Authentication auth){return profile(UUID.fromString(auth.getName()));}
+ public Map<String,Object> me(Authentication auth){
+  if(auth==null||auth.getName()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");
+  return profile(UUID.fromString(auth.getName()));
+ }
  @PostMapping("/logout")
  public Map<String,Object> logout(@RequestHeader(value="Authorization",required=false) String header){
   if(header!=null&&header.startsWith("Bearer "))sessions.revoke(header.substring(7).trim());
