@@ -3,6 +3,10 @@ package za.co.loriginal.spaza;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 
 import java.util.List;
 import java.math.BigDecimal;
@@ -17,6 +21,13 @@ class HighBorrowingEndpointTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final ApiController controller = new ApiController(jdbc);
     private final UUID shopId = UUID.fromString("11111111-1111-4111-8111-111111111111");
+    private final UUID userId = UUID.fromString("22222222-2222-4222-8222-222222222222");
+
+    @BeforeEach void authenticateOwner(){
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(userId.toString(),null,List.of()));
+        when(jdbc.queryForObject(anyString(),eq(Integer.class),eq(userId),eq(shopId))).thenReturn(1);
+    }
+    @AfterEach void clearSecurity(){SecurityContextHolder.clearContext();}
 
     @Test
     void returnsHighBorrowingCustomersForAnExistingShop() {
@@ -45,7 +56,7 @@ class HighBorrowingEndpointTest {
 
     @Test
     void rejectsHighBorrowingLookupForAnUnknownShop() {
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(shopId))).thenReturn(0);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(userId), eq(shopId))).thenReturn(0);
 
         assertThrows(ResponseStatusException.class, () -> controller.highBorrowing(shopId));
         verify(jdbc, never()).queryForList(anyString(), any(Object[].class));
