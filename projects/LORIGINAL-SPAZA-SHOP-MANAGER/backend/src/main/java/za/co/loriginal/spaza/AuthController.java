@@ -62,7 +62,7 @@ public class AuthController {
  @GetMapping("/me")
  public Map<String,Object> me(){
   var auth=SecurityContextHolder.getContext().getAuthentication();
-  if(auth==null||auth.getName()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");
+  if(auth==null||!auth.isAuthenticated()||auth.getName()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sign in is required");
   return profile(UUID.fromString(auth.getName()));
  }
  @PostMapping("/logout")
