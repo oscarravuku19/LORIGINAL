@@ -14,7 +14,8 @@
       "adaptiveIcon": {
         "backgroundColor": "#1e1e1c",
         "foregroundImage": "./assets/icon.png"
-      }
+      },
+      "versionCode": 1
     },
     "extra": {
       "eas": {
