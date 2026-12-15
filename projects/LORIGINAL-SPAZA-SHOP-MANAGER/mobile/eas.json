@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 16.0.0",
-    "appVersionSource": "local"
+    "appVersionSource": "remote"
   },
   "build": {
     "preview": {
@@ -14,12 +14,10 @@
       }
     },
     "production": {
-      "distribution": "internal",
+      "distribution": "store",
+      "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://spaza-shop-manager-api.onrender.com"
-      },
-      "android": {
-        "buildType": "apk"
       }
     }
   }
