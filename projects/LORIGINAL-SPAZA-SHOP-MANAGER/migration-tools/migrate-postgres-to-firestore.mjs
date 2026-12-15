@@ -67,16 +67,25 @@ try {
     console.log("No data was changed. Re-run with --apply only after checking the target Firebase project and taking a PostgreSQL backup.");
     process.exitCode=0;
   } else {
-    const existing=[];
+    const importRecords=[];
     for (const owner of owners) {
-      try { await auth.getUser(owner.uid); existing.push(owner.uid); } catch (e) { if (e.code!=="auth/user-not-found") throw e; }
+      try {
+        const existing=await auth.getUser(owner.uid);
+        if (existing.email?.toLowerCase()!==owner.email.toLowerCase()) {
+          throw new Error(`Firebase UID ${owner.uid} already belongs to a different email address.`);
+        }
+        const existingShop=await db.collection("shops").doc(owner.uid).get();
+        if (existingShop.exists && existingShop.data().migrationSource!=="postgres") {
+          throw new Error(`Firebase shop ${owner.uid} already exists and is not marked as a PostgreSQL migration.`);
+        }
+      } catch (e) {
+        if (e.code!=="auth/user-not-found") throw e;
+        importRecords.push({
+          uid:owner.uid,email:owner.email,displayName:owner.owner_name||owner.settings_owner_name||undefined,
+          passwordHash:Buffer.from(owner.password_hash,"utf8")
+        });
+      }
     }
-    if (existing.length) throw new Error(`Firebase already contains ${existing.length} source UID(s). Refusing a partial overwrite; inspect the target project first.`);
-
-    const importRecords=owners.map(o=>({
-      uid:o.uid,email:o.email,displayName:o.owner_name||o.settings_owner_name||undefined,
-      passwordHash:Buffer.from(o.password_hash,"utf8")
-    }));
     for (const batch of chunks(importRecords,1000)) {
       const result=await auth.importUsers(batch,{hash:{algorithm:"BCRYPT"}});
       if (result.errors.length) throw new Error("Firebase Auth import reported errors: "+JSON.stringify(result.errors));
@@ -86,11 +95,12 @@ try {
       const shopRef=db.collection("shops").doc(owner.uid);
       await shopRef.set({
         ownerUid:owner.uid,
+        migrationSource:"postgres",
         shopName:owner.shop_name,
         shopNickname:owner.shop_nickname||"My Shop",
         ownerName:owner.settings_owner_name||owner.owner_name||null,
         ownerPhone:owner.owner_phone||null,
-        ownerEmail:owner.settings_owner_email||owner.email,
+        ownerEmail:owner.owner_email||owner.email,
         highBorrowingThreshold:Number(owner.high_borrowing_threshold||1000),
         createdAt:toTimestamp(owner.shop_created_at)||Timestamp.now()
       });
