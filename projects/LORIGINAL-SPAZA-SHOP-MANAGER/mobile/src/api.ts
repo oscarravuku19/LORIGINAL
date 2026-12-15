@@ -62,9 +62,14 @@ export const authApi={
   logout:async()=>{await signOut(auth);shopId=null;return {ok:true};}
 };
 
+function withLedgerBalance(customer:Customer,entries:LedgerEntry[]):Customer{
+  const balance=entries.reduce((sum,e)=>sum+(e.type==="REPAYMENT"?-e.amount:e.amount),0);
+  const latest=entries.reduce<string|null>((value,e)=>!value||e.createdAt>value?e.createdAt:value,null);
+  return {...customer,balance,credit_balance:Math.max(-balance,0),last_activity:latest};
+}
 async function allCustomers():Promise<Customer[]>{
   const snap=await getDocs(query(customerCollection(),where("archived","==",false)));
-  return snap.docs.map(d=>mapCustomer(d.id,d.data()));
+  return Promise.all(snap.docs.map(async d=>withLedgerBalance(mapCustomer(d.id,d.data()),await ledgerFor(d.id,true))));
 }
 async function ledgerFor(customerId:string,ascending=false):Promise<LedgerEntry[]>{
   const ref=collection(shopRef(),"customers",customerId,"ledger");
@@ -123,7 +128,7 @@ export const api={
   },
   customer:async(id:string)=>{
     const snap=await getDoc(doc(customerCollection(),id));if(!snap.exists()||snap.data().archived)throw new Error("Customer not found.");
-    return mapCustomer(snap.id,snap.data());
+    return withLedgerBalance(mapCustomer(snap.id,snap.data()),await ledgerFor(id,true));
   },
   updateCustomer:async(id:string,body:{name:string;phone?:string;notes?:string})=>{
     const ref=doc(customerCollection(),id);await updateDoc(ref,{name:body.name.trim(),phone:body.phone||null,...(body.notes!==undefined?{notes:body.notes}: {})});return api.customer(id);
@@ -144,10 +149,8 @@ async function addLedger(customerId:string,type:"DEBT"|"REPAYMENT",body:{amount:
   const customerRef=doc(customerCollection(),customerId),entryRef=doc(collection(customerRef,"ledger")),now=Timestamp.now();
   await runTransaction(db,async tx=>{
     const snap=await tx.get(customerRef);if(!snap.exists()||snap.data().archived)throw new Error("Customer not found.");
-    const data=snap.data(),balance=Number(data.balance||0)+(type==="DEBT"?amount:-amount);
     const dueDate=type==="DEBT"?Timestamp.fromDate(new Date(Date.now()+30*86400000)):null;
     tx.set(entryRef,{type,amount,description,createdAt:now,dueDate});
-    tx.update(customerRef,{balance,credit_balance:Math.max(-balance,0),last_activity:now});
   });
   return mapLedger(entryRef.id,{type,amount,description,createdAt:now,dueDate:type==="DEBT"?Timestamp.fromDate(new Date(Date.now()+30*86400000)):null});
 }
