@@ -1,74 +1,67 @@
 # LORIGINAL Spaza Shop Manager
 
-Starter project: Expo/React Native mobile app, Spring Boot API, PostgreSQL database and setup documentation.
+Expo / React Native app for managing spaza-shop customer accounts, credit purchases, repayments and printable statements.
 
-## Included
-- Dashboard showing total outstanding customer debt
-- Customer creation, search and sorting
-- Customer profile and transaction history
-- Add customer debt and record partial/full customer repayments
-- Charcoal `#1e1e1c`, Sand `#d8cbb3`, Electric Blue `#2f6bff`
-- Light/dark mode follows the device setting
-- Phone and tablet responsive layout
-- Spring Boot REST API, PostgreSQL and Flyway migration
-- Separate shop IDs in the data model
+## Firebase architecture
 
-## Excluded for now
-No app purchase, subscriptions, licensing, or payment processing. **Customer repayments to the shop are included** because they are needed to calculate balances. Stock management is reserved for a later module.
+The Firebase migration branch replaces the hosted Spring Boot REST API, PostgreSQL database and Render service with:
 
-## Requirements
-Install Node.js LTS, Java 21 JDK, Maven 3.9+, Docker Desktop, and Expo Go on your phone.
+- **Firebase Authentication** for owner email/password accounts and persistent sign-in.
+- **Cloud Firestore** for shop settings, customers and append-only transaction ledgers.
+- **Firestore Security Rules** to isolate each shop's records to its authenticated owner.
+- **EAS Build** for Android release builds.
 
-## Start the database
-From the project root in PowerShell:
+The mobile app no longer calls the Render API. Customer balances and credits are derived from immutable ledger entries; the client cannot edit or delete ledger records.
+
+## Configure Firebase (required before running or building)
+
+1. Create a Firebase project in the Firebase Console.
+2. Add an Android app using package ID `za.co.loriginal.spazashopmanager`.
+3. In Authentication → Sign-in method, enable **Email/Password**.
+4. Create the default Cloud Firestore database in a region close to the business (choose carefully; the database location cannot be changed later).
+5. From the Firebase project settings, copy the Web app configuration values into `mobile/.env.local`, using `mobile/.env.example` as the template.
+6. Deploy the Firestore rules and index manifest from this project root:
+   ```powershell
+   npm install -g firebase-tools
+   firebase login
+   firebase use --add
+   firebase deploy --only firestore:rules,firestore:indexes
+   ```
+7. Add the same six `EXPO_PUBLIC_FIREBASE_*` variables to the EAS **preview** and **production** environments before building.
+
+Firebase client configuration is not a secret. Access control is enforced by Firestore Security Rules; never put a service-account private key or Admin SDK credential in the mobile app.
+
+## Mobile setup
+
+From `mobile`:
+
 ```powershell
-docker compose up -d db
-```
-
-## Start the backend
-In another PowerShell window:
-```powershell
-cd backend
-$env:DB_URL="jdbc:postgresql://localhost:5432/spaza_manager"
-$env:DB_USERNAME="spaza_app"
-$env:DB_PASSWORD="spaza_dev_password"
-mvn spring-boot:run
-```
-Health check: http://localhost:8080/actuator/health
-
-## Start the mobile app
-In another PowerShell window:
-```powershell
-cd mobile
 npm install
-```
-Edit `mobile/src/config.ts`:
-- Android emulator: `http://10.0.2.2:8080`
-- Physical Android/iPhone: `http://YOUR-COMPUTER-LAN-IP:8080`
-- iOS simulator: `http://localhost:8080`
-
-Your phone and computer must share Wi-Fi. Then run:
-```powershell
 npx expo start
 ```
-Scan the QR code with Expo Go. For Android emulator, press `a`.
 
-## First use
-The app opens on owner sign-in. Choose **Create account** to register an owner email, password (at least 10 characters), owner name and shop name. The first account on a database claims the seeded legacy shop so existing local records remain attached; each later registration receives a separate shop. Sign in on another device with the same owner credentials to access the same shop.
+The first run after configuring Firebase will let a shop owner create an account. Firebase Authentication keeps the session on the device; sign out is available in Settings → Sign-in options.
 
-The mobile app stores its session token in Expo SecureStore. Sessions expire after 30 days. Sign out from Settings → Sign-in options.
+For an Android Play Store bundle:
 
-## API configuration
-For local Android emulator development, the default API is `http://10.0.2.2:8080`. For a physical device, set `EXPO_PUBLIC_API_URL` to the computer's LAN URL while testing. For release builds, it must be the hosted API's HTTPS URL.
+```powershell
+npx eas-cli@latest build --platform android --profile production
+```
 
-## Authentication API
-- `POST /api/v1/auth/register`
-- `POST /api/v1/auth/login`
-- `GET /api/v1/auth/me` (Bearer token required)
-- `POST /api/v1/auth/logout`
+The production EAS profile uses the `production` environment and creates a store distribution build. Google Play Console registration and submission are separate steps.
 
-Shop endpoints are protected by a bearer session token. The backend verifies the authenticated account's shop membership on every shop route; a client-supplied shop ID alone grants no access.
+## Data migration and cutover
 
-## Important
-Authentication and shop-membership checks are now implemented on the private-release branch, but this branch is **not yet production-ready**. Hosting, HTTPS, production database/secrets, backups, rate limiting, account recovery, audit logging, idempotency, POPIA review and full security verification remain. See `documentation/SECURITY-AND-DEPLOYMENT.md`.
-Monthly debt clearance is not automatic. Confirm whether the intended action is a write-off/forgiveness or merely marking a month settled after actual payment before implementing it. Never erase original ledger entries.
+Existing PostgreSQL records are **not copied automatically** by changing the mobile app. Before shutting down the old Render service or deleting the PostgreSQL database, export any shop, customer, settings and ledger data that must be retained, then run and verify a one-time import into Firestore. Existing Spring Boot password hashes also require a planned Firebase Authentication user import or account password-reset flow.
+
+Keep the old Render service and database available read-only until the data migration is verified. Do not enter real customer debt records into the new Firebase build until the Firebase project is configured, rules are deployed and the security checks have passed.
+
+## Features
+
+- Shop dashboard, customer search and sorting
+- Customer accounts, debt purchases and repayments
+- Credit balances for overpaid accounts
+- Overdue and high-borrowing customer views
+- Customer statements as printable/shareable PDFs
+- Shop profile and borrowing threshold settings
+- Dark/light mode and tablet-responsive layout
