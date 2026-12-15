@@ -1,0 +1,49 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function ownsShop(shopId) {
+      return signedIn()
+        && get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == request.auth.uid;
+    }
+    match /shops/{shopId} {
+      allow create: if signedIn()
+        && request.auth.uid == shopId
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow read: if ownsShop(shopId);
+      allow update: if ownsShop(shopId)
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if false;
+
+      match /customers/{customerId} {
+        allow read: if ownsShop(shopId);
+        allow create: if ownsShop(shopId)
+          && request.resource.data.keys().hasAll(['name','balance','credit_balance','archived','createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.balance == 0
+          && request.resource.data.credit_balance == 0
+          && request.resource.data.archived == false;
+        allow update: if ownsShop(shopId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name','phone','notes','balance','credit_balance','last_activity','archived','archivedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0;
+        allow delete: if false;
+
+        match /ledger/{entryId} {
+          allow read: if ownsShop(shopId);
+          allow create: if ownsShop(shopId)
+            && get(/databases/$(database)/documents/shops/$(shopId)/customers/$(customerId)).data.archived == false
+            && request.resource.data.keys().hasAll(['type','amount','description','createdAt','dueDate'])
+            && request.resource.data.type in ['DEBT','REPAYMENT']
+            && request.resource.data.amount is number
+            && request.resource.data.amount > 0
+            && request.resource.data.description is string
+            && request.resource.data.description.size() > 0;
+          allow update, delete: if false;
+        }
+      }
+    }
+  }
+}
