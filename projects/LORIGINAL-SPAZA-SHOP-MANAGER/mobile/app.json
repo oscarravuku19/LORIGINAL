@@ -12,8 +12,15 @@
     "android": {
       "package": "za.co.loriginal.spazashopmanager",
       "adaptiveIcon": {
-        "backgroundColor": "#1e1e1c"
+        "backgroundColor": "#1e1e1c",
+        "foregroundImage": "./assets/icon.png"
       }
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "56a61143-dc77-4a62-8341-0eb1e783566c"
+      }
+    },
+    "icon": "./assets/icon.png"
   }
 }
