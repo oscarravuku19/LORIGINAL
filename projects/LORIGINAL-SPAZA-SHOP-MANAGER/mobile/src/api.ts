@@ -1,7 +1,6 @@
 import {
   createUserWithEmailAndPassword,
   deleteUser,
-  getReactNativePersistence,
   initializeAuth,
   signInWithEmailAndPassword,
   signOut,
@@ -13,6 +12,8 @@ import {
 } from "firebase/firestore";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { app, db } from "./firebase";
+import * as FirebaseAuth from "firebase/auth";
+const getReactNativePersistence=(FirebaseAuth as typeof FirebaseAuth & {getReactNativePersistence:(storage:typeof AsyncStorage)=>any}).getReactNativePersistence;
 
 export type Customer = { id:string; name:string; phone?:string|null; notes?:string|null; balance:number; credit_balance:number; last_activity?:string|null };
 export type LedgerEntry = { id:string; type:"DEBT"|"REPAYMENT"|"ADJUSTMENT"; amount:number; description:string; createdAt:string; dueDate?:string|null };
@@ -136,7 +137,7 @@ export const api={
   },
   createCustomer:async(body:{name:string;phone?:string})=>{
     const ref=doc(customerCollection());const now=Timestamp.now();
-    await runTransaction(db,tx=>{tx.set(ref,{name:body.name.trim(),phone:body.phone||null,notes:null,archived:false,createdAt:now});});
+    await runTransaction(db,async tx=>{tx.set(ref,{name:body.name.trim(),phone:body.phone||null,notes:null,archived:false,createdAt:now});});
     return mapCustomer(ref.id,(await getDoc(ref)).data());
   },
   customer:async(id:string)=>readCustomer(id),
