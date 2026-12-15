@@ -71,7 +71,7 @@ try {
     for (const owner of owners) {
       try {
         const existing=await auth.getUser(owner.uid);
-        if (existing.email?.toLowerCase()!==owner.email.toLowerCase()) {
+        if (existing.email?.toLowerCase()!==owner.email.toLowerCase() || existing.customClaims?.migrationSource!=="postgres") {
           throw new Error(`Firebase UID ${owner.uid} already belongs to a different email address.`);
         }
         const existingShop=await db.collection("shops").doc(owner.uid).get();
@@ -82,7 +82,7 @@ try {
         if (e.code!=="auth/user-not-found") throw e;
         importRecords.push({
           uid:owner.uid,email:owner.email,displayName:owner.owner_name||owner.settings_owner_name||undefined,
-          passwordHash:Buffer.from(owner.password_hash,"utf8")
+          customClaims:{migrationSource:"postgres"},passwordHash:Buffer.from(owner.password_hash,"utf8")
         });
       }
     }
