@@ -1,0 +1,12 @@
+{
+  "name": "spaza-firebase-migration",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node migrate-postgres-to-firestore.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "pg": "^8.16.0"
+  }
+}
