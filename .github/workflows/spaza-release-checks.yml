@@ -2,7 +2,7 @@ name: Spaza release checks
 
 on:
   push:
-    branches: [spaza/private-release]
+    branches: [spaza/private-release, spaza/firebase-migration]
     paths:
       - "projects/LORIGINAL-SPAZA-SHOP-MANAGER/**"
       - ".github/workflows/spaza-release-checks.yml"
