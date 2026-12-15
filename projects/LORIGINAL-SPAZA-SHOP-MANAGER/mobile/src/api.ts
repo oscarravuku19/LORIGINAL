@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   getReactNativePersistence,
   initializeAuth,
   signInWithEmailAndPassword,
@@ -46,12 +47,17 @@ export const authApi={
     const credential=await createUserWithEmailAndPassword(auth,body.email.trim().toLowerCase(),body.password);
     const user=credential.user;
     const shopName=body.shopName.trim();
-    await runTransaction(db,async tx=>{tx.set(doc(db,"shops",user.uid),{
-      ownerUid:user.uid,shopName,shopNickname:shopName.slice(0,10),ownerName:body.ownerName.trim(),
-      ownerPhone:null,ownerEmail:user.email,highBorrowingThreshold:1000,createdAt:Timestamp.now()
-    });});
-    shopId=user.uid;
-    return profile(user);
+    try {
+      await runTransaction(db,async tx=>{tx.set(doc(db,"shops",user.uid),{
+        ownerUid:user.uid,shopName,shopNickname:shopName.slice(0,10),ownerName:body.ownerName.trim(),
+        ownerPhone:null,ownerEmail:user.email,highBorrowingThreshold:1000,createdAt:Timestamp.now()
+      });});
+      shopId=user.uid;
+      return profile(user);
+    } catch(error) {
+      await deleteUser(user).catch(()=>undefined);
+      throw error;
+    }
   },
   login:async(body:{email:string;password:string})=>{
     const credential=await signInWithEmailAndPassword(auth,body.email.trim().toLowerCase(),body.password);
