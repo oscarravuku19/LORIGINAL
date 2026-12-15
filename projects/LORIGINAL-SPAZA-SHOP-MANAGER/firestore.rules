@@ -23,6 +23,7 @@ service cloud.firestore {
         ])
         && request.resource.data.shopName is string
         && request.resource.data.shopName.size() > 0
+        && request.resource.data.shopName.size() <= 160
         && request.resource.data.shopNickname is string
         && request.resource.data.shopNickname.size() > 0
         && request.resource.data.shopNickname.size() <= 10
@@ -39,12 +40,15 @@ service cloud.firestore {
           ])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 160
+          && request.resource.data.createdAt is timestamp
           && request.resource.data.archived == false;
         allow update: if ownsShop(shopId)
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['name','phone','notes','archived','archivedAt'])
           && request.resource.data.name is string
-          && request.resource.data.name.size() > 0;
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 160;
         allow delete: if false;
 
         match /ledger/{entryId} {
@@ -62,7 +66,9 @@ service cloud.firestore {
             && request.resource.data.amount > 0
             && request.resource.data.description is string
             && request.resource.data.description.size() > 0
-            && request.resource.data.description.size() <= 500;
+            && request.resource.data.description.size() <= 500
+            && request.resource.data.createdAt is timestamp
+            && (request.resource.data.dueDate == null || request.resource.data.dueDate is timestamp);
           allow update, delete: if false;
         }
       }
