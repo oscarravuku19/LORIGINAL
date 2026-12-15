@@ -18,7 +18,7 @@ The mobile app no longer calls the Render API. Customer balances and credits are
 1. Create a Firebase project in the Firebase Console.
 2. Register a **Web app** in the Firebase project (the Expo app uses the Firebase JavaScript SDK) and copy its Web app configuration. An Android app registration is optional for this JS-SDK setup; no `google-services.json` is required.
 3. In Authentication → Sign-in method, enable **Email/Password**.
-4. Create the default Cloud Firestore database in a region close to the business (choose carefully; the database location cannot be changed later).
+4. Create the default Cloud Firestore database. For South African shops, choose **Johannesburg (`africa-south1`)** if it is offered. Choose carefully: the database location cannot be changed later. <https://firebase.google.com/docs/firestore/locations>
 5. From the Web app configuration, copy the values into `mobile/.env.local`, using `mobile/.env.example` as the template. The `appId` must be the Web app ID.
 6. Deploy the Firestore rules and index manifest from this project root:
    ```powershell
