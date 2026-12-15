@@ -86,6 +86,11 @@ async function ledgerFor(customerId:string,ascending=false):Promise<LedgerEntry[
   const snap=await getDocs(query(ref,orderBy("createdAt",ascending?"asc":"desc")));
   return snap.docs.map(d=>mapLedger(d.id,d.data()));
 }
+async function readCustomer(id:string):Promise<Customer>{
+  const snap=await getDoc(doc(customerCollection(),id));
+  if(!snap.exists()||snap.data().archived)throw new Error("Customer not found.");
+  return withLedgerBalance(mapCustomer(snap.id,snap.data()),await ledgerFor(id,true));
+}
 function computeOverdue(customer:Customer,entries:LedgerEntry[],today=new Date()):OverdueCustomer|null{
   const debts=entries.filter(e=>e.type==="DEBT"&&e.dueDate).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
   let repaid=entries.filter(e=>e.type==="REPAYMENT").reduce((s,e)=>s+e.amount,0);
@@ -133,17 +138,14 @@ export const api={
     await runTransaction(db,tx=>{tx.set(ref,{name:body.name.trim(),phone:body.phone||null,notes:null,archived:false,createdAt:now});});
     return mapCustomer(ref.id,(await getDoc(ref)).data());
   },
-  customer:async(id:string)=>{
-    const snap=await getDoc(doc(customerCollection(),id));if(!snap.exists()||snap.data().archived)throw new Error("Customer not found.");
-    return withLedgerBalance(mapCustomer(snap.id,snap.data()),await ledgerFor(id,true));
-  },
+  customer:async(id:string)=>readCustomer(id),
   updateCustomer:async(id:string,body:{name:string;phone?:string;notes?:string})=>{
-    const ref=doc(customerCollection(),id);await updateDoc(ref,{name:body.name.trim(),phone:body.phone||null,...(body.notes!==undefined?{notes:body.notes}: {})});return api.customer(id);
+    const ref=doc(customerCollection(),id);await updateDoc(ref,{name:body.name.trim(),phone:body.phone||null,...(body.notes!==undefined?{notes:body.notes}: {})});return readCustomer(id);
   },
   archiveCustomer:async(id:string)=>{await updateDoc(doc(customerCollection(),id),{archived:true,archivedAt:Timestamp.now()});},
   transactions:async(id:string)=>ledgerFor(id,false),
   statement:async(id:string)=>{
-    const [customer,transactions,settings]=await Promise.all([api.customer(id),ledgerFor(id,true),readSettings()]);
+    const [customer,transactions,settings]=await Promise.all([readCustomer(id),ledgerFor(id,true),readSettings()]);
     const closing=transactions.reduce((sum,e)=>sum+(e.type==="REPAYMENT"?-e.amount:e.amount),0);
     return {shopName:settings.shopName,customer:{id:customer.id,name:customer.name,phone:customer.phone},generatedAt:new Date().toISOString(),openingBalance:0,closingBalance:closing,transactions};
   },
