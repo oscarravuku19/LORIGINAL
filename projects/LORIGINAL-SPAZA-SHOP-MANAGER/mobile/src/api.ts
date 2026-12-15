@@ -107,7 +107,8 @@ function computeOverdue(customer:Customer,entries:LedgerEntry[],today=new Date()
 export const api={
   dashboard:async()=>{
     const customers=await allCustomers();
-    const overdueRows=await Promise.all(customers.map(async c=>computeOverdue(c,await ledgerFor(c.id,true))));\n    const overdue=overdueRows.filter((x):x is OverdueCustomer=>!!x);
+    const overdueRows=await Promise.all(customers.map(async c=>computeOverdue(c,await ledgerFor(c.id,true))));
+    const overdue=overdueRows.filter((x):x is OverdueCustomer=>!!x);
     const threshold=Number((await readSettings()).highBorrowingThreshold||1000);
     return {totalOutstanding:customers.reduce((s,c)=>s+Math.max(c.balance,0),0),totalCustomerCredit:customers.reduce((s,c)=>s+c.credit_balance,0),customerCount:customers.length,overdueCount:overdue.length,highBorrowingCount:customers.filter(c=>c.balance>=threshold).length};
   },
