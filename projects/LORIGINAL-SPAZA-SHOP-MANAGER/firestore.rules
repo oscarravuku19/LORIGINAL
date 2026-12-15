@@ -15,8 +15,8 @@ service cloud.firestore {
           'ownerUid','shopName','shopNickname','ownerName','ownerPhone',
           'ownerEmail','highBorrowingThreshold','createdAt'
         ]);
-      allow read: if ownsShop(shopId);
-      allow update: if ownsShop(shopId)
+      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'shopName','shopNickname','ownerName','ownerPhone','ownerEmail','highBorrowingThreshold'
