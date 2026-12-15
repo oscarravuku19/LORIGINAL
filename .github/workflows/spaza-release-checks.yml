@@ -43,6 +43,9 @@ jobs:
       - name: TypeScript check
         working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
         run: npm run typecheck
+      - name: Validate migration tool syntax
+        working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
+        run: node --check ../migration-tools/migrate-postgres-to-firestore.mjs
       - name: Security audit
         working-directory: projects/LORIGINAL-SPAZA-SHOP-MANAGER/mobile
         run: npm audit --audit-level=high
