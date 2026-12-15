@@ -68,6 +68,10 @@ export const authApi={
   logout:async()=>{await signOut(auth);shopId=null;return {ok:true};}
 };
 
+async function readSettings():Promise<ShopSettings>{
+  const snap=await getDoc(shopRef());if(!snap.exists())throw new Error("Shop settings not found.");
+  const d=snap.data();return {highBorrowingThreshold:Number(d.highBorrowingThreshold||1000),shopNickname:d.shopNickname||"My Shop",shopName:d.shopName||"My Spaza Shop",ownerName:d.ownerName||null,ownerPhone:d.ownerPhone||null,ownerEmail:d.ownerEmail||null};
+}
 function withLedgerBalance(customer:Customer,entries:LedgerEntry[]):Customer{
   const balance=entries.reduce((sum,e)=>sum+(e.type==="REPAYMENT"?-e.amount:e.amount),0);
   const latest=entries.reduce<string|null>((value,e)=>!value||e.createdAt>value?e.createdAt:value,null);
@@ -98,8 +102,8 @@ function computeOverdue(customer:Customer,entries:LedgerEntry[],today=new Date()
 export const api={
   dashboard:async()=>{
     const customers=await allCustomers();
-    const overdue=await api.overdue();
-    const threshold=Number((await api.settings()).highBorrowingThreshold||1000);
+    const overdueRows=await Promise.all(customers.map(async c=>computeOverdue(c,await ledgerFor(c.id,true))));\n    const overdue=overdueRows.filter((x):x is OverdueCustomer=>!!x);
+    const threshold=Number((await readSettings()).highBorrowingThreshold||1000);
     return {totalOutstanding:customers.reduce((s,c)=>s+Math.max(c.balance,0),0),totalCustomerCredit:customers.reduce((s,c)=>s+c.credit_balance,0),customerCount:customers.length,overdueCount:overdue.length,highBorrowingCount:customers.filter(c=>c.balance>=threshold).length};
   },
   customers:async(search="",sort="NAME_ASC")=>{
@@ -114,18 +118,15 @@ export const api={
     return rows.filter((x):x is OverdueCustomer=>!!x).sort((a,b)=>a.oldest_due_date.localeCompare(b.oldest_due_date)||a.name.localeCompare(b.name));
   },
   highBorrowing:async()=>{
-    const threshold=Number((await api.settings()).highBorrowingThreshold||1000);
+    const threshold=Number((await readSettings()).highBorrowingThreshold||1000);
     return (await allCustomers()).filter(c=>c.balance>=threshold).map(c=>({id:c.id,name:c.name,phone:c.phone,balance:c.balance})).sort((a,b)=>b.balance-a.balance||a.name.localeCompare(b.name));
   },
-  settings:async()=>{
-    const snap=await getDoc(shopRef());if(!snap.exists())throw new Error("Shop settings not found.");
-    const d=snap.data();return {highBorrowingThreshold:Number(d.highBorrowingThreshold||1000),shopNickname:d.shopNickname||"My Shop",shopName:d.shopName||"My Spaza Shop",ownerName:d.ownerName||null,ownerPhone:d.ownerPhone||null,ownerEmail:d.ownerEmail||null};
-  },
+  settings:async()=>readSettings(),
   updateSettings:async(body:ShopSettings)=>{
     const nick=body.shopNickname.trim(),name=body.shopName.trim(),threshold=Number(body.highBorrowingThreshold);
     if(!nick||nick.length>10||!name||threshold<1||threshold>100000000)throw new Error("Check the shop name, nickname and borrowing threshold.");
     await updateDoc(shopRef(),{shopNickname:nick,shopName:name,highBorrowingThreshold:threshold,ownerName:body.ownerName?.trim()||null,ownerPhone:body.ownerPhone?.trim()||null,ownerEmail:body.ownerEmail?.trim()||null});
-    return api.settings();
+    return readSettings();
   },
   createCustomer:async(body:{name:string;phone?:string})=>{
     const ref=doc(customerCollection());const now=Timestamp.now();
@@ -142,7 +143,7 @@ export const api={
   archiveCustomer:async(id:string)=>{await updateDoc(doc(customerCollection(),id),{archived:true,archivedAt:Timestamp.now()});},
   transactions:async(id:string)=>ledgerFor(id,false),
   statement:async(id:string)=>{
-    const [customer,transactions,settings]=await Promise.all([api.customer(id),ledgerFor(id,true),api.settings()]);
+    const [customer,transactions,settings]=await Promise.all([api.customer(id),ledgerFor(id,true),readSettings()]);
     const closing=transactions.reduce((sum,e)=>sum+(e.type==="REPAYMENT"?-e.amount:e.amount),0);
     return {shopName:settings.shopName,customer:{id:customer.id,name:customer.name,phone:customer.phone},generatedAt:new Date().toISOString(),openingBalance:0,closingBalance:closing,transactions};
   },
