@@ -19,10 +19,7 @@ export default function App(){
   Animated.sequence([
    Animated.timing(lorOpacity,{toValue:1,duration:300,easing:Easing.out(Easing.ease),useNativeDriver:true}),
    Animated.delay(120),
-   Animated.parallel([
-    Animated.timing(tailProgress,{toValue:1,duration:720,easing:Easing.out(Easing.cubic),useNativeDriver:true}),
-    Animated.timing(tailProgress,{toValue:1,duration:720,easing:Easing.out(Easing.cubic),useNativeDriver:true})
-   ])
+   Animated.timing(tailProgress,{toValue:1,duration:720,easing:Easing.out(Easing.cubic),useNativeDriver:true})
   ]).start(({finished})=>{if(finished)setIntroComplete(true);});
  },[]);
  const [authReady,setAuthReady]=useState(false),[authenticated,setAuthenticated]=useState(false),[authMode,setAuthMode]=useState<"login"|"register">("login"),[authBusy,setAuthBusy]=useState(false),[authError,setAuthError]=useState("");
