@@ -1,41 +1,153 @@
-import { API_BASE_URL } from "./config";
-let authToken:string|null=null;
-export function setAuthToken(token:string|null){authToken=token;}
+import {
+  createUserWithEmailAndPassword,
+  getReactNativePersistence,
+  initializeAuth,
+  signInWithEmailAndPassword,
+  signOut,
+  type User
+} from "firebase/auth";
+import {
+  collection, doc, getDoc, getDocs, orderBy, query, runTransaction,
+  Timestamp, updateDoc, where
+} from "firebase/firestore";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { app, db } from "./firebase";
+
 export type Customer = { id:string; name:string; phone?:string|null; notes?:string|null; balance:number; credit_balance:number; last_activity?:string|null };
 export type LedgerEntry = { id:string; type:"DEBT"|"REPAYMENT"|"ADJUSTMENT"; amount:number; description:string; createdAt:string; dueDate?:string|null };
 export type OverdueCustomer = { id:string; name:string; phone?:string|null; overdue_amount:number; oldest_due_date:string; days_overdue:number };
 export type HighBorrowingCustomer = { id:string; name:string; phone?:string|null; balance:number };
 export type ShopSettings = { highBorrowingThreshold:number; shopNickname:string; shopName:string; ownerName:string|null; ownerPhone:string|null; ownerEmail:string|null };
 export type CustomerStatement = { shopName:string; customer:{id:string;name:string;phone?:string|null}; generatedAt:string; openingBalance:number; closingBalance:number; transactions:LedgerEntry[] };
-async function request<T>(path:string, init?:RequestInit):Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {...init, headers:{"Content-Type":"application/json",...(authToken?{Authorization:`Bearer ${authToken}`} : {}),...(init?.headers||{})}});
-  if (!response.ok) throw new Error((await response.text()) || `Request failed (${response.status})`);
-  if (response.status===204) return undefined as T;
-  return response.json() as Promise<T>;
-}
-let shopId:string|null=null;
 export type AuthProfile={userId:string;email:string;ownerName:string;shopId:string;shopName:string;token?:string};
-export const authApi={
-  register:(body:{email:string;password:string;ownerName:string;shopName:string})=>request<AuthProfile>("/api/v1/auth/register",{method:"POST",body:JSON.stringify(body)}),
-  login:(body:{email:string;password:string})=>request<AuthProfile>("/api/v1/auth/login",{method:"POST",body:JSON.stringify(body)}),
-  me:()=>request<AuthProfile>("/api/v1/auth/me"),
-  logout:()=>request<{ok:boolean}>("/api/v1/auth/logout",{method:"POST"})
-};
+
+export const auth = initializeAuth(app,{persistence:getReactNativePersistence(AsyncStorage)});
+let shopId:string|null=null;
+export function setAuthToken(_token:string|null){ /* Firebase Auth manages and refreshes ID tokens. */ }
 export function setShopId(id:string|null){shopId=id;}
-function shopBase(){if(!shopId)throw new Error("Sign in to load your shop.");return `/api/v1/shops/${shopId}`;}
-export const api = {
-  dashboard:()=>request<{totalOutstanding:number;totalCustomerCredit:number;customerCount:number;overdueCount:number;highBorrowingCount:number}>(`${shopBase()}/dashboard`),
-  customers:(search="",sort="NAME_ASC")=>request<Customer[]>(`${shopBase()}/customers?search=${encodeURIComponent(search)}&sort=${sort}`),
-  overdue:()=>request<OverdueCustomer[]>(`${shopBase()}/overdue`),
-  highBorrowing:()=>request<HighBorrowingCustomer[]>(`${shopBase()}/high-borrowing`),
-  settings:()=>request<ShopSettings>(`${shopBase()}/settings`),
-  updateSettings:(body:ShopSettings)=>request<ShopSettings>(`${shopBase()}/settings`,{method:"PUT",body:JSON.stringify(body)}),
-  createCustomer:(body:{name:string;phone?:string})=>request<Customer>(`${shopBase()}/customers`,{method:"POST",body:JSON.stringify(body)}),
-  customer:(id:string)=>request<Customer>(`${shopBase()}/customers/${id}`),
-  updateCustomer:(id:string,body:{name:string;phone?:string;notes?:string})=>request<Customer>(`${shopBase()}/customers/${id}`,{method:"PUT",body:JSON.stringify(body)}),
-  archiveCustomer:(id:string)=>request<void>(`${shopBase()}/customers/${id}`,{method:"DELETE"}),
-  transactions:(id:string)=>request<LedgerEntry[]>(`${shopBase()}/customers/${id}/transactions`),
-  statement:(id:string)=>request<CustomerStatement>(`${shopBase()}/customers/${id}/statement`),
-  addDebt:(id:string,body:{amount:number;description:string})=>request<LedgerEntry>(`${shopBase()}/customers/${id}/debts`,{method:"POST",body:JSON.stringify(body)}),
-  addRepayment:(id:string,body:{amount:number;description:string})=>request<LedgerEntry>(`${shopBase()}/customers/${id}/repayments`,{method:"POST",body:JSON.stringify(body)})
+function currentUser():User { if(!auth.currentUser) throw new Error("Sign in to continue."); return auth.currentUser; }
+function shopRef(){const user=currentUser();const id=shopId||user.uid;if(id!==user.uid)throw new Error("This shop is not linked to the signed-in account.");return doc(db,"shops",id);}
+function customerCollection(){return collection(shopRef(),"customers");}
+function dateString(value:unknown):string|null {
+  if(value instanceof Timestamp)return value.toDate().toISOString();
+  if(value instanceof Date)return value.toISOString();
+  return typeof value==="string"?value:null;
+}
+function mapLedger(id:string,data:any):LedgerEntry{return {id,type:data.type,amount:Number(data.amount||0),description:String(data.description||""),createdAt:dateString(data.createdAt)||new Date().toISOString(),dueDate:dateString(data.dueDate)};}
+function mapCustomer(id:string,data:any):Customer{return {id,name:data.name,phone:data.phone??null,notes:data.notes??null,balance:Number(data.balance||0),credit_balance:Number(data.credit_balance||0),last_activity:dateString(data.last_activity)};}
+async function profile(user:User):Promise<AuthProfile>{
+  const snap=await getDoc(doc(db,"shops",user.uid));
+  if(!snap.exists())throw new Error("Your shop profile is missing. Contact support.");
+  const data=snap.data();
+  return {userId:user.uid,email:user.email||"",ownerName:data.ownerName||"",shopId:user.uid,shopName:data.shopName||"",token:await user.getIdToken()};
+}
+export const authApi={
+  register:async(body:{email:string;password:string;ownerName:string;shopName:string})=>{
+    const credential=await createUserWithEmailAndPassword(auth,body.email.trim().toLowerCase(),body.password);
+    const user=credential.user;
+    const shopName=body.shopName.trim();
+    await runTransaction(db,async tx=>{tx.set(doc(db,"shops",user.uid),{
+      ownerUid:user.uid,shopName,shopNickname:shopName.slice(0,10),ownerName:body.ownerName.trim(),
+      ownerPhone:null,ownerEmail:user.email,highBorrowingThreshold:1000,createdAt:Timestamp.now()
+    });});
+    shopId=user.uid;
+    return profile(user);
+  },
+  login:async(body:{email:string;password:string})=>{
+    const credential=await signInWithEmailAndPassword(auth,body.email.trim().toLowerCase(),body.password);
+    shopId=credential.user.uid;
+    return profile(credential.user);
+  },
+  me:async()=>{const user=currentUser();shopId=user.uid;return profile(user);},
+  logout:async()=>{await signOut(auth);shopId=null;return {ok:true};}
 };
+
+async function allCustomers():Promise<Customer[]>{
+  const snap=await getDocs(query(customerCollection(),where("archived","==",false)));
+  return snap.docs.map(d=>mapCustomer(d.id,d.data()));
+}
+async function ledgerFor(customerId:string,ascending=false):Promise<LedgerEntry[]>{
+  const ref=collection(shopRef(),"customers",customerId,"ledger");
+  const snap=await getDocs(query(ref,orderBy("createdAt",ascending?"asc":"desc")));
+  return snap.docs.map(d=>mapLedger(d.id,d.data()));
+}
+function computeOverdue(customer:Customer,entries:LedgerEntry[],today=new Date()):OverdueCustomer|null{
+  const debts=entries.filter(e=>e.type==="DEBT"&&e.dueDate).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+  let repaid=entries.filter(e=>e.type==="REPAYMENT").reduce((s,e)=>s+e.amount,0);
+  const overdue=debts.map(e=>{
+    const covered=Math.min(e.amount,repaid);repaid-=covered;
+    const due=new Date(e.dueDate!);const dueDay=new Date(due.getFullYear(),due.getMonth(),due.getDate());
+    const days=Math.floor((new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime()-dueDay.getTime())/86400000);
+    return {amount:Math.max(0,e.amount-covered),due,days};
+  }).filter(e=>e.amount>0&&e.days>0);
+  if(!overdue.length)return null;
+  const oldest=overdue.reduce((a,b)=>a.due<b.due?a:b);
+  return {id:customer.id,name:customer.name,phone:customer.phone,overdue_amount:overdue.reduce((s,e)=>s+e.amount,0),oldest_due_date:oldest.due.toISOString(),days_overdue:oldest.days};
+}
+export const api={
+  dashboard:async()=>{
+    const customers=await allCustomers();
+    const overdue=await api.overdue();
+    const threshold=Number((await api.settings()).highBorrowingThreshold||1000);
+    return {totalOutstanding:customers.reduce((s,c)=>s+Math.max(c.balance,0),0),totalCustomerCredit:customers.reduce((s,c)=>s+c.credit_balance,0),customerCount:customers.length,overdueCount:overdue.length,highBorrowingCount:customers.filter(c=>c.balance>=threshold).length};
+  },
+  customers:async(search="",sort="NAME_ASC")=>{
+    const term=search.trim().toLocaleLowerCase();
+    const rows=(await allCustomers()).filter(c=>!term||c.name.toLocaleLowerCase().includes(term)||(c.phone||"").includes(term));
+    const cmp=(a:Customer,b:Customer)=>a.name.localeCompare(b.name);
+    switch(sort){case "NAME_DESC":rows.sort((a,b)=>cmp(b,a));break;case "BALANCE_DESC":rows.sort((a,b)=>b.balance-a.balance||cmp(a,b));break;case "BALANCE_ASC":rows.sort((a,b)=>a.balance-b.balance||cmp(a,b));break;case "RECENT":rows.sort((a,b)=>(b.last_activity||"").localeCompare(a.last_activity||""));break;default:rows.sort(cmp);}
+    return rows;
+  },
+  overdue:async()=>{
+    const customers=await allCustomers();const rows=await Promise.all(customers.map(async c=>computeOverdue(c,await ledgerFor(c.id,true))));
+    return rows.filter((x):x is OverdueCustomer=>!!x).sort((a,b)=>a.oldest_due_date.localeCompare(b.oldest_due_date)||a.name.localeCompare(b.name));
+  },
+  highBorrowing:async()=>{
+    const threshold=Number((await api.settings()).highBorrowingThreshold||1000);
+    return (await allCustomers()).filter(c=>c.balance>=threshold).map(c=>({id:c.id,name:c.name,phone:c.phone,balance:c.balance})).sort((a,b)=>b.balance-a.balance||a.name.localeCompare(b.name));
+  },
+  settings:async()=>{
+    const snap=await getDoc(shopRef());if(!snap.exists())throw new Error("Shop settings not found.");
+    const d=snap.data();return {highBorrowingThreshold:Number(d.highBorrowingThreshold||1000),shopNickname:d.shopNickname||"My Shop",shopName:d.shopName||"My Spaza Shop",ownerName:d.ownerName||null,ownerPhone:d.ownerPhone||null,ownerEmail:d.ownerEmail||null};
+  },
+  updateSettings:async(body:ShopSettings)=>{
+    const nick=body.shopNickname.trim(),name=body.shopName.trim(),threshold=Number(body.highBorrowingThreshold);
+    if(!nick||nick.length>10||!name||threshold<1||threshold>100000000)throw new Error("Check the shop name, nickname and borrowing threshold.");
+    await updateDoc(shopRef(),{shopNickname:nick,shopName:name,highBorrowingThreshold:threshold,ownerName:body.ownerName?.trim()||null,ownerPhone:body.ownerPhone?.trim()||null,ownerEmail:body.ownerEmail?.trim()||null});
+    return api.settings();
+  },
+  createCustomer:async(body:{name:string;phone?:string})=>{
+    const ref=doc(customerCollection());const now=Timestamp.now();
+    await runTransaction(db,tx=>{tx.set(ref,{name:body.name.trim(),phone:body.phone||null,notes:null,balance:0,credit_balance:0,last_activity:null,archived:false,createdAt:now});});
+    return mapCustomer(ref.id,(await getDoc(ref)).data());
+  },
+  customer:async(id:string)=>{
+    const snap=await getDoc(doc(customerCollection(),id));if(!snap.exists()||snap.data().archived)throw new Error("Customer not found.");
+    return mapCustomer(snap.id,snap.data());
+  },
+  updateCustomer:async(id:string,body:{name:string;phone?:string;notes?:string})=>{
+    const ref=doc(customerCollection(),id);await updateDoc(ref,{name:body.name.trim(),phone:body.phone||null,...(body.notes!==undefined?{notes:body.notes}: {})});return api.customer(id);
+  },
+  archiveCustomer:async(id:string)=>{await updateDoc(doc(customerCollection(),id),{archived:true,archivedAt:Timestamp.now()});},
+  transactions:async(id:string)=>ledgerFor(id,false),
+  statement:async(id:string)=>{
+    const [customer,transactions,settings]=await Promise.all([api.customer(id),ledgerFor(id,true),api.settings()]);
+    const closing=transactions.reduce((sum,e)=>sum+(e.type==="REPAYMENT"?-e.amount:e.amount),0);
+    return {shopName:settings.shopName,customer:{id:customer.id,name:customer.name,phone:customer.phone},generatedAt:new Date().toISOString(),openingBalance:0,closingBalance:closing,transactions};
+  },
+  addDebt:(id:string,body:{amount:number;description:string})=>addLedger(id,"DEBT",body),
+  addRepayment:(id:string,body:{amount:number;description:string})=>addLedger(id,"REPAYMENT",body)
+};
+async function addLedger(customerId:string,type:"DEBT"|"REPAYMENT",body:{amount:number;description:string}):Promise<LedgerEntry>{
+  const amount=Number(body.amount),description=body.description.trim();
+  if(!Number.isFinite(amount)||amount<=0||!description)throw new Error("Enter a valid amount and description.");
+  const customerRef=doc(customerCollection(),customerId),entryRef=doc(collection(customerRef,"ledger")),now=Timestamp.now();
+  await runTransaction(db,async tx=>{
+    const snap=await tx.get(customerRef);if(!snap.exists()||snap.data().archived)throw new Error("Customer not found.");
+    const data=snap.data(),balance=Number(data.balance||0)+(type==="DEBT"?amount:-amount);
+    const dueDate=type==="DEBT"?Timestamp.fromDate(new Date(Date.now()+30*86400000)):null;
+    tx.set(entryRef,{type,amount,description,createdAt:now,dueDate});
+    tx.update(customerRef,{balance,credit_balance:Math.max(-balance,0),last_activity:now});
+  });
+  return mapLedger(entryRef.id,{type,amount,description,createdAt:now,dueDate:type==="DEBT"?Timestamp.fromDate(new Date(Date.now()+30*86400000)):null});
+}
