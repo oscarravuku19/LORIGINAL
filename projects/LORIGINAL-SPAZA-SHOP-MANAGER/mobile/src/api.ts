@@ -123,7 +123,7 @@ export const api={
   },
   createCustomer:async(body:{name:string;phone?:string})=>{
     const ref=doc(customerCollection());const now=Timestamp.now();
-    await runTransaction(db,tx=>{tx.set(ref,{name:body.name.trim(),phone:body.phone||null,notes:null,balance:0,credit_balance:0,last_activity:null,archived:false,createdAt:now});});
+    await runTransaction(db,tx=>{tx.set(ref,{name:body.name.trim(),phone:body.phone||null,notes:null,archived:false,createdAt:now});});
     return mapCustomer(ref.id,(await getDoc(ref)).data());
   },
   customer:async(id:string)=>{
