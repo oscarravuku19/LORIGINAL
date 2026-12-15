@@ -6,27 +6,43 @@ service cloud.firestore {
       return signedIn()
         && get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == request.auth.uid;
     }
+
     match /shops/{shopId} {
       allow create: if signedIn()
         && request.auth.uid == shopId
-        && request.resource.data.ownerUid == request.auth.uid;
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerUid','shopName','shopNickname','ownerName','ownerPhone',
+          'ownerEmail','highBorrowingThreshold','createdAt'
+        ]);
       allow read: if ownsShop(shopId);
       allow update: if ownsShop(shopId)
-        && request.resource.data.ownerUid == resource.data.ownerUid;
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'shopName','shopNickname','ownerName','ownerPhone','ownerEmail','highBorrowingThreshold'
+        ])
+        && request.resource.data.shopName is string
+        && request.resource.data.shopName.size() > 0
+        && request.resource.data.shopNickname is string
+        && request.resource.data.shopNickname.size() > 0
+        && request.resource.data.shopNickname.size() <= 10
+        && request.resource.data.highBorrowingThreshold is number
+        && request.resource.data.highBorrowingThreshold >= 1
+        && request.resource.data.highBorrowingThreshold <= 100000000;
       allow delete: if false;
 
       match /customers/{customerId} {
         allow read: if ownsShop(shopId);
         allow create: if ownsShop(shopId)
-          && request.resource.data.keys().hasAll(['name','balance','credit_balance','archived','createdAt'])
+          && request.resource.data.keys().hasOnly([
+            'name','phone','notes','archived','createdAt'
+          ])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
-          && request.resource.data.balance == 0
-          && request.resource.data.credit_balance == 0
           && request.resource.data.archived == false;
         allow update: if ownsShop(shopId)
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['name','phone','notes','balance','credit_balance','last_activity','archived','archivedAt'])
+            .hasOnly(['name','phone','notes','archived','archivedAt'])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0;
         allow delete: if false;
@@ -35,12 +51,18 @@ service cloud.firestore {
           allow read: if ownsShop(shopId);
           allow create: if ownsShop(shopId)
             && get(/databases/$(database)/documents/shops/$(shopId)/customers/$(customerId)).data.archived == false
-            && request.resource.data.keys().hasAll(['type','amount','description','createdAt','dueDate'])
+            && request.resource.data.keys().hasOnly([
+              'type','amount','description','createdAt','dueDate'
+            ])
+            && request.resource.data.keys().hasAll([
+              'type','amount','description','createdAt','dueDate'
+            ])
             && request.resource.data.type in ['DEBT','REPAYMENT']
             && request.resource.data.amount is number
             && request.resource.data.amount > 0
             && request.resource.data.description is string
-            && request.resource.data.description.size() > 0;
+            && request.resource.data.description.size() > 0
+            && request.resource.data.description.size() <= 500;
           allow update, delete: if false;
         }
       }
