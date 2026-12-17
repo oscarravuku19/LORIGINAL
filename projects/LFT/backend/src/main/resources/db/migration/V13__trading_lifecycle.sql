@@ -6,15 +6,15 @@ CREATE SCHEMA IF NOT EXISTS trading;
 CREATE SCHEMA IF NOT EXISTS audit;
 
 CREATE OR REPLACE FUNCTION audit.forbid_update_delete() RETURNS trigger
-LANGUAGE plpgsql AS $
+LANGUAGE plpgsql AS $function$
 BEGIN
     RAISE EXCEPTION 'table %.% is append-only (% not allowed)', TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP;
-END $;
+END $function$;
 
 -- Compatibility guard: this lifecycle was historically installed under V10 in some
 -- local databases. Accept either a clean database or the complete existing schema;
 -- refuse a partially-created schema rather than silently masking drift.
-DO $
+DO $block$
 DECLARE
     v_existing INTEGER;
     v_immutable_triggers INTEGER;
@@ -55,7 +55,7 @@ BEGIN
                 v_immutable_triggers;
         END IF;
     END IF;
-END $;
+END $block$;
 
 CREATE TABLE IF NOT EXISTS strategies.scan_runs (
     id UUID PRIMARY KEY,
@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS strategies.candidate_events (
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_candidate_event_seq UNIQUE (candidate_id, seq)
 );
-DO $
+DO $block$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
@@ -125,7 +125,7 @@ BEGIN
     ) THEN
         EXECUTE 'CREATE TRIGGER trg_candidate_events_immutable BEFORE UPDATE OR DELETE ON strategies.candidate_events FOR EACH ROW EXECUTE FUNCTION audit.forbid_update_delete()';
     END IF;
-END $;
+END $block$;
 
 CREATE TABLE IF NOT EXISTS risk.risk_decisions (
     id UUID PRIMARY KEY,
@@ -146,7 +146,7 @@ CREATE TABLE IF NOT EXISTS risk.risk_decisions (
     created_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_risk_decisions_created ON risk.risk_decisions (created_at DESC);
-DO $
+DO $block$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
@@ -156,7 +156,7 @@ BEGIN
     ) THEN
         EXECUTE 'CREATE TRIGGER trg_risk_decisions_immutable BEFORE UPDATE OR DELETE ON risk.risk_decisions FOR EACH ROW EXECUTE FUNCTION audit.forbid_update_delete()';
     END IF;
-END $;
+END $block$;
 
 CREATE TABLE IF NOT EXISTS trading.execution_requests (
     id UUID PRIMARY KEY,
@@ -172,7 +172,7 @@ CREATE TABLE IF NOT EXISTS trading.execution_requests (
     requested_by VARCHAR(64) NOT NULL,
     requested_at TIMESTAMPTZ NOT NULL
 );
-DO $
+DO $block$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
@@ -182,7 +182,7 @@ BEGIN
     ) THEN
         EXECUTE 'CREATE TRIGGER trg_execution_requests_immutable BEFORE UPDATE OR DELETE ON trading.execution_requests FOR EACH ROW EXECUTE FUNCTION audit.forbid_update_delete()';
     END IF;
-END $;
+END $block$;
 
 CREATE TABLE IF NOT EXISTS trading.execution_responses (
     id BIGSERIAL PRIMARY KEY,
@@ -193,7 +193,7 @@ CREATE TABLE IF NOT EXISTS trading.execution_responses (
     response JSONB NOT NULL,
     received_at TIMESTAMPTZ NOT NULL
 );
-DO $
+DO $block$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
@@ -203,7 +203,7 @@ BEGIN
     ) THEN
         EXECUTE 'CREATE TRIGGER trg_execution_responses_immutable BEFORE UPDATE OR DELETE ON trading.execution_responses FOR EACH ROW EXECUTE FUNCTION audit.forbid_update_delete()';
     END IF;
-END $;
+END $block$;
 
 CREATE TABLE IF NOT EXISTS risk.kill_switch_events (
     id BIGSERIAL PRIMARY KEY,
@@ -212,7 +212,7 @@ CREATE TABLE IF NOT EXISTS risk.kill_switch_events (
     actor VARCHAR(64) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL
 );
-DO $
+DO $block$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
@@ -222,7 +222,7 @@ BEGIN
     ) THEN
         EXECUTE 'CREATE TRIGGER trg_kill_switch_immutable BEFORE UPDATE OR DELETE ON risk.kill_switch_events FOR EACH ROW EXECUTE FUNCTION audit.forbid_update_delete()';
     END IF;
-END $;
+END $block$;
 INSERT INTO risk.kill_switch_events (engaged, reason, actor, created_at)
 SELECT TRUE, 'Initial state: engaged until an operator releases it.', 'V13', now()
 WHERE NOT EXISTS (SELECT 1 FROM risk.kill_switch_events);
