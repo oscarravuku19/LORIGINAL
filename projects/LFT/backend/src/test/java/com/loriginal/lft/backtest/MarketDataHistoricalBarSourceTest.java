@@ -1,9 +1,12 @@
 package com.loriginal.lft.backtest;
 
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonHistoricalSpreadDto;
+import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import com.loriginal.lft.market.service.MarketDataClient;
 import com.loriginal.lft.market.service.MarketDataException;
 import com.loriginal.lft.market.time.BrokerTimeConverter;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -12,6 +15,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,6 +35,12 @@ class MarketDataHistoricalBarSourceTest {
     private final BrokerTimeConverter converter = BrokerTimeConverter.metaQuotesDemo();
     private final MarketDataHistoricalBarSource source = new MarketDataHistoricalBarSource(client, converter, NOW);
 
+    @BeforeEach
+    void connectedMetaQuotesServerIsTheDefaultFixture() {
+        when(client.getMt5Status()).thenReturn(Optional.of(
+                new PythonMt5StatusDto(true, "connected", "MetaQuotes-Demo", null)));
+    }
+
     private static PythonCandleDto candle(long raw, Integer spread, Boolean current) {
         return new PythonCandleDto(Instant.ofEpochSecond(raw), new BigDecimal("1.1000"), new BigDecimal("1.1010"), new BigDecimal("1.0990"),
                 new BigDecimal("1.1005"), 10L, null, spread, raw, PythonCandleDto.TIME_BASIS_SERVER_WALL, current);
@@ -39,6 +49,36 @@ class MarketDataHistoricalBarSourceTest {
     private static PythonCandleDto withBasis(long raw, String basis) {
         return new PythonCandleDto(Instant.ofEpochSecond(raw), new BigDecimal("1.1000"), new BigDecimal("1.1010"), new BigDecimal("1.0990"),
                 new BigDecimal("1.1005"), 10L, null, 5, raw, basis, false);
+    }
+
+
+    @Test
+    void usesConnectedExnessUtcRuleForBacktestBoundsAndBars() {
+        when(client.getMt5Status()).thenReturn(Optional.of(
+                new PythonMt5StatusDto(true, "connected", "Exness-MT5Trial10", null)));
+        Instant from = Instant.parse("2025-01-06T00:00:00Z");
+        Instant to = from.plusSeconds(3600);
+        long raw = from.getEpochSecond();
+        when(client.getCandlesByServerTime("EURUSDm", "H1", raw, to.getEpochSecond(), 5000))
+                .thenReturn(List.of(candle(raw, 7, false)));
+        when(client.getHistoricalSpreads("EURUSDm", "H1", raw, to.getEpochSecond()))
+                .thenReturn(List.of());
+
+        HistoricalSeries series = source.load("EURUSDm", "H1", from, to);
+
+        assertThat(series.bars()).hasSize(1);
+        assertThat(series.bars().getFirst().openTimeUtc()).isEqualTo(from);
+        verify(client).getCandlesByServerTime("EURUSDm", "H1", raw, to.getEpochSecond(), 5000);
+        verify(client).getHistoricalSpreads("EURUSDm", "H1", raw, to.getEpochSecond());
+    }
+
+    @Test
+    void refusesBacktestWhenMt5StatusIsUnavailableOrDisconnected() {
+        when(client.getMt5Status()).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> source.load("EURUSD", "H1",
+                Instant.parse("2025-01-06T00:00:00Z"), Instant.parse("2025-01-07T00:00:00Z")))
+                .isInstanceOf(BacktestDataException.class)
+                .hasMessageContaining("status is unavailable or disconnected");
     }
 
     @Test
@@ -144,6 +184,43 @@ class MarketDataHistoricalBarSourceTest {
                 .thenThrow(new MarketDataException("Python service unavailable", new RuntimeException("connection refused")));
         assertThatThrownBy(() -> source.load("EURUSD", "H1", Instant.parse("2025-01-06T00:00:00Z"), Instant.parse("2025-01-07T00:00:00Z")))
                 .isInstanceOf(BacktestDataException.class).hasMessageContaining("market-data service error");
+    }
+
+
+    @Test
+    void attachesFirstTickTimestampAndSpreadWithoutTreatingItAsBarOpen() {
+        Instant from = Instant.parse("2025-01-06T00:00:00Z");
+        Instant to = from.plusSeconds(3600);
+        long serverFrom = converter.toServerWallSeconds(from);
+        long firstTickMillis = (serverFrom + 17) * 1000L + 237L;
+        when(client.getCandlesByServerTime(eq("EURUSD"), eq("H1"), anyLong(), anyLong(), anyInt()))
+                .thenReturn(List.of(candle(serverFrom, 8, false)));
+        when(client.getHistoricalSpreads("EURUSD", "H1", serverFrom, converter.toServerWallSeconds(to)))
+                .thenReturn(List.of(new PythonHistoricalSpreadDto("EURUSD", "H1", serverFrom, firstTickMillis,
+                        9, "0.00001", 5, 20L, "MT5.copy_ticks_range")));
+
+        HistoricalSeries series = source.load("EURUSD", "H1", from, to);
+
+        assertThat(series.firstTickTimeUtc()).hasSize(1);
+        assertThat(series.firstTickTimeUtc().getFirst()).isEqualTo(from.plusSeconds(17).plusMillis(237));
+        assertThat(series.firstTickTimeUtc().getFirst()).isAfter(series.bars().getFirst().openTimeUtc());
+        assertThat(series.firstTickSpreadPoints()).containsExactly(9);
+    }
+
+    @Test
+    void leavesFirstTickObservationMissingWhenNoStoredTickAggregateExists() {
+        Instant from = Instant.parse("2025-01-06T00:00:00Z");
+        Instant to = from.plusSeconds(3600);
+        long serverFrom = converter.toServerWallSeconds(from);
+        when(client.getCandlesByServerTime(eq("EURUSD"), eq("H1"), anyLong(), anyLong(), anyInt()))
+                .thenReturn(List.of(candle(serverFrom, 8, false)));
+        when(client.getHistoricalSpreads("EURUSD", "H1", serverFrom, converter.toServerWallSeconds(to)))
+                .thenReturn(List.of());
+
+        HistoricalSeries series = source.load("EURUSD", "H1", from, to);
+
+        assertThat(series.firstTickTimeUtc()).containsExactly((Instant) null);
+        assertThat(series.firstTickSpreadPoints()).containsExactly((Integer) null);
     }
 
     @Test

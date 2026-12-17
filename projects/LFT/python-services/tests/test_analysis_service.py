@@ -12,7 +12,12 @@ from decimal import Decimal
 
 import pytest
 
-from app.models.analysis import AnalysisRequest, OhlcvBar, SwingType, TrendDirection, TrendStrength, VolatilityRegime
+from app.models.analysis import (
+    FvgDirection, FairValueGapStatus,
+    AnalysisRequest, OhlcvBar, SwingType, SwingPoint,
+    StructureEventType, StructureDirection,
+    TrendDirection, TrendStrength, VolatilityRegime,
+)
 from app.services.analysis_service import (
     _atr,
     _ema,
@@ -22,6 +27,8 @@ from app.services.analysis_service import (
     _classify_trend_strength,
     _classify_volatility,
     _detect_swings,
+    _detect_market_structure,
+    _detect_fair_value_gaps,
     _cluster_sr_levels,
     analyse,
 )
@@ -288,7 +295,179 @@ class TestSwings:
                 assert not s.confirmed
 
 
+# ── BOS / CHOCH market structure tests ────────────────────────────────────────
+
+class TestMarketStructure:
+
+    def _bars(self, closes):
+        from datetime import timedelta
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        return [
+            OhlcvBar(
+                open_time=base + timedelta(hours=i),
+                open=Decimal(str(close)),
+                high=Decimal(str(max(close, 10.0) + 0.5)),
+                low=Decimal(str(min(close, 7.0) - 0.5)),
+                close=Decimal(str(close)),
+            )
+            for i, close in enumerate(closes)
+        ]
+
+    def _swings(self, bars):
+        return [
+            SwingPoint(
+                open_time=bars[1].open_time,
+                swing_type=SwingType.HIGH,
+                price=Decimal("10"),
+                lookback=1,
+                confirmed=True,
+            ),
+            SwingPoint(
+                open_time=bars[2].open_time,
+                swing_type=SwingType.LOW,
+                price=Decimal("7"),
+                lookback=1,
+                confirmed=True,
+            ),
+        ]
+
+    def test_bullish_break_then_bearish_choch(self):
+        bars = self._bars([8, 9, 8, 9, 11, 8, 6])
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+
+        assert len(events) == 2
+        assert events[0].event_type == StructureEventType.BOS
+        assert events[0].direction == StructureDirection.BULLISH
+        assert events[0].break_time == bars[4].open_time
+        assert events[0].confirmation_time == bars[2].open_time
+
+        assert events[1].event_type == StructureEventType.CHOCH
+        assert events[1].direction == StructureDirection.BEARISH
+        assert events[1].break_time == bars[6].open_time
+
+    def test_wick_only_break_does_not_create_event(self):
+        bars = self._bars([8, 9, 8, 9, 9.5, 8, 8])
+        bars[4].high = Decimal("11")
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+        assert events == []
+
+    def test_unconfirmed_swing_is_ignored(self):
+        bars = self._bars([8, 9, 8, 9, 11, 8, 6])
+        swings = self._swings(bars)
+        swings[0].confirmed = False
+
+        events = _detect_market_structure(bars, swings, 1)
+        assert all(event.direction != StructureDirection.BULLISH for event in events)
+
+    def test_break_before_confirmation_is_ignored(self):
+        bars = self._bars([8, 9, 11, 8, 8, 8, 6])
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+        assert all(event.break_time != bars[2].open_time for event in events)
+
+    def test_price_already_beyond_level_before_confirmation_is_not_a_break(self):
+        bars = self._bars([8, 9, 11, 12, 13, 8, 6])
+        events = _detect_market_structure(bars, self._swings(bars), 1)
+        assert all(event.direction != StructureDirection.BULLISH for event in events)
+
+    def test_empty_swings_return_no_events(self):
+        bars = self._bars([8, 9, 8, 9, 11])
+        assert _detect_market_structure(bars, [], 1) == []
+
+
 # ── Classification tests ──────────────────────────────────────────────────────
+
+
+
+# Fair Value Gap tests
+
+class TestFairValueGaps:
+
+    def _bars(self, ranges):
+        return [
+            make_bar(
+                close=(high + low) / 2,
+                high=high,
+                low=low,
+                i=i,
+            )
+            for i, (high, low) in enumerate(ranges)
+        ]
+
+    def test_detects_bullish_gap(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11)])
+        zones = _detect_fair_value_gaps(bars)
+
+        assert len(zones) == 1
+        zone = zones[0]
+        assert zone.direction == FvgDirection.BULLISH
+        assert zone.lower_price == Decimal("10")
+        assert zone.upper_price == Decimal("11")
+        assert zone.gap_size == Decimal("1")
+        assert zone.status == FairValueGapStatus.ACTIVE
+        assert zone.mitigation_time is None
+
+    def test_detects_bearish_gap(self):
+        bars = self._bars([(11, 10), (10, 8), (9, 7)])
+        zones = _detect_fair_value_gaps(bars)
+
+        assert len(zones) == 1
+        zone = zones[0]
+        assert zone.direction == FvgDirection.BEARISH
+        assert zone.lower_price == Decimal("9")
+        assert zone.upper_price == Decimal("10")
+        assert zone.gap_size == Decimal("1")
+        assert zone.status == FairValueGapStatus.ACTIVE
+
+    def test_bullish_gap_becomes_partially_filled(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11), (12, 10.5)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.PARTIALLY_FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_bullish_gap_becomes_fully_filled(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11), (12, 9.8)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_bearish_gap_becomes_partially_filled(self):
+        bars = self._bars([(11, 10), (10, 8), (9, 7), (9.5, 8)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.PARTIALLY_FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_bearish_gap_becomes_fully_filled(self):
+        bars = self._bars([(11, 10), (10, 8), (9, 7), (10.2, 8)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+    def test_formation_candle_does_not_mitigate_its_own_gap(self):
+        bars = self._bars([(10, 9), (12, 10), (13, 11)])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.ACTIVE
+        assert zone.mitigation_time is None
+
+    def test_overlapping_ranges_do_not_create_gap(self):
+        bars = self._bars([(10, 9), (11, 9.5), (10.5, 9.2)])
+        assert _detect_fair_value_gaps(bars) == []
+
+    def test_first_mitigation_time_is_preserved_when_later_filled(self):
+        bars = self._bars([
+            (10, 9), (12, 10), (13, 11),
+            (12, 10.5), (12, 9.8),
+        ])
+        zone = _detect_fair_value_gaps(bars)[0]
+
+        assert zone.status == FairValueGapStatus.FILLED
+        assert zone.mitigation_time == bars[3].open_time
+
+
 
 class TestClassification:
 
@@ -408,3 +587,87 @@ class TestAnalyse:
         response = analyse(req)
         assert response.bars_analysed == 1
         assert len(response.insufficient_data_warnings) > 0
+
+
+
+# ── Equal-high / equal-low liquidity pool tests ───────────────────────────────
+
+class TestLiquidityZones:
+
+    def _swing(self, bar, swing_type, price, lookback=2):
+        return SwingPoint(
+            open_time=bar.open_time,
+            swing_type=swing_type,
+            price=Decimal(str(price)),
+            lookback=lookback,
+            confirmed=True,
+        )
+
+    def test_detects_equal_highs_as_liquidity_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        # Distinct confirmed swing highs, separated by more than lookback bars.
+        swings = [
+            self._swing(bars[3], SwingType.HIGH, 1.0020),
+            self._swing(bars[10], SwingType.HIGH, 1.0021),
+        ]
+        zones = _detect_liquidity_zones(bars, swings, lookback=2)
+        assert len(zones) == 1
+        assert zones[0].zone_type.value == "EQUAL_HIGHS"
+        assert zones[0].touch_count == 2
+        assert zones[0].zone_low < zones[0].level_price < zones[0].zone_high
+
+    def test_detects_equal_lows_as_liquidity_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        swings = [
+            self._swing(bars[3], SwingType.LOW, 0.9980),
+            self._swing(bars[10], SwingType.LOW, 0.9981),
+        ]
+        zones = _detect_liquidity_zones(bars, swings, lookback=2)
+        assert len(zones) == 1
+        assert zones[0].zone_type.value == "EQUAL_LOWS"
+        assert zones[0].touch_count == 2
+
+    def test_unconfirmed_or_distant_pivots_do_not_form_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        swings = [
+            self._swing(bars[3], SwingType.HIGH, 1.0020),
+            self._swing(bars[10], SwingType.HIGH, 1.0100),
+        ]
+        swings[1].confirmed = False
+        assert _detect_liquidity_zones(bars, swings, lookback=2) == []
+
+    def test_accepts_equal_highs_within_widened_volatility_tolerance(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        # Median candle range is 0.004, so the 25% tolerance is 0.001.
+        swings = [
+            self._swing(bars[3], SwingType.HIGH, 1.0020),
+            self._swing(bars[10], SwingType.HIGH, 1.0028),
+        ]
+        zones = _detect_liquidity_zones(bars, swings, lookback=2)
+        assert len(zones) == 1
+        assert zones[0].touch_count == 2
+
+    def test_single_pivot_is_not_a_liquidity_pool(self):
+        from app.services.analysis_service import _detect_liquidity_zones
+        bars = [
+            make_bar(1.0, high=1.002, low=0.998, i=i)
+            for i in range(20)
+        ]
+        swings = [self._swing(bars[3], SwingType.HIGH, 1.0020)]
+        assert _detect_liquidity_zones(bars, swings, lookback=2) == []

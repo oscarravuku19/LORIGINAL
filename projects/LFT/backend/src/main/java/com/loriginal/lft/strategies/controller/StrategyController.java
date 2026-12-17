@@ -4,8 +4,11 @@ import com.loriginal.lft.common.ApiResponse;
 import com.loriginal.lft.strategies.engine.Strategy;
 import com.loriginal.lft.strategies.engine.StrategyDecision;
 import com.loriginal.lft.strategies.engine.TimeframeRequirement;
+import com.loriginal.lft.strategies.lifecycle.CandidateLifecycleService;
+import com.loriginal.lft.strategies.lifecycle.TradeCandidate;
 import com.loriginal.lft.strategies.scan.ScanReport;
 import com.loriginal.lft.strategies.scan.StrategyScanService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,28 +21,25 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
-/**
- * Strategy Engine V1 API (JWT required, like every non-auth endpoint).
- *
- * <p>Analysis only. These endpoints read live completed bars from the Python/MT5 service and return
- * explainable decisions. They write nothing to the database and place no orders.</p>
- *
- * <ul>
- *   <li>{@code GET  /api/v1/strategies} — strategies, parameters, default symbols, last scan summary</li>
- *   <li>{@code POST /api/v1/strategies/{id}/scan} — scan {@code {"symbols":[...]}} (or the defaults)</li>
- *   <li>{@code GET  /api/v1/strategies/{id}/scan/latest} — latest scan report (in memory)</li>
- *   <li>{@code GET  /api/v1/strategies/{id}/evaluate/{symbol}} — evaluate one symbol now (not stored)</li>
- * </ul>
- */
+/** Strategy API. Scans evaluate completed MT5 bars; production scans also persist candidates and risk decisions. */
 @RestController
 @RequestMapping("/api/v1/strategies")
 public class StrategyController {
 
     private final StrategyScanService scanService;
+    private final CandidateLifecycleService lifecycle;
 
+    /** Standalone constructor retained for isolated analysis-only tests. */
     public StrategyController(StrategyScanService scanService) {
+        this(scanService, null);
+    }
+
+    @Autowired
+    public StrategyController(StrategyScanService scanService, CandidateLifecycleService lifecycle) {
         this.scanService = scanService;
+        this.lifecycle = lifecycle;
     }
 
     public record StrategyInfo(String id, String name, String version, String description, String signalTimeframe,
@@ -61,8 +61,26 @@ public class StrategyController {
     public ResponseEntity<ApiResponse<ScanReport>> scan(@PathVariable String id, @RequestBody(required = false) ScanRequest body) {
         try {
             ScanReport r = scanService.scan(id, body != null ? body.symbols() : null);
-            return ResponseEntity.ok(ApiResponse.success(r.candidates().size() + " candidates from " + r.symbols().size()
-                    + " instruments (analysis only, no orders).", r));
+            String message = r.candidates().size() + " strategy candidates from " + r.symbols().size() + " instruments (analysis only; no orders).";
+            if (lifecycle != null) {
+                Strategy strategy = scanService.strategy(id);
+                int created = 0, duplicates = 0, approved = 0, rejected = 0;
+                for (StrategyDecision decision : r.candidates()) {
+                    Optional<TradeCandidate> candidate = lifecycle.create(decision, strategy.parameters(), null);
+                    if (candidate.isEmpty()) {
+                        duplicates++;
+                        continue;
+                    }
+                    created++;
+                    TradeCandidate evaluated = lifecycle.evaluateRisk(candidate.get().id());
+                    if (evaluated.state().name().equals("RISK_APPROVED")) approved++;
+                    else rejected++;
+                }
+                message = "Scan complete: " + created + " candidates saved, " + duplicates
+                        + " duplicate signals skipped, " + approved + " risk-approved, " + rejected
+                        + " risk-rejected. No orders were sent.";
+            }
+            return ResponseEntity.ok(ApiResponse.success(message, r));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error(e.getMessage()));
         }

@@ -27,6 +27,36 @@ class BrokerTimeConverterTest {
         return LocalDateTime.parse(isoLocal).toEpochSecond(ZoneOffset.UTC);
     }
 
+    @Test
+    void exnessServerUsesDedicatedUtcRuleWithoutChangingMetaQuotesRule() {
+        BrokerTimeConverter exness = BrokerTimeConverter.forServer("Exness-MT5Trial10");
+        long raw = wall("2026-12-09T20:22:19");
+        var converted = exness.convert(raw);
+
+        assertThat(exness.ruleId()).isEqualTo(BrokerTimeConverter.RULE_EXNESS_UTC0_V1);
+        assertThat(converted.serverWallSeconds()).isEqualTo(raw);
+        assertThat(converted.utc()).isEqualTo(Instant.parse("2026-12-09T20:22:19Z"));
+        assertThat(converted.offsetSeconds()).isZero();
+        assertThat(exness.toServerWallSeconds(Instant.parse("2026-12-09T20:22:19Z"))).isEqualTo(raw);
+        assertThat(exness.tzdbVersion()).isEqualTo("fixed");
+        assertThat(BrokerTimeConverter.metaQuotesDemo().ruleId())
+                .isEqualTo(BrokerTimeConverter.RULE_MQDEMO_EET_EU_V1);
+    }
+
+    @Test
+    void serverResolutionIsCaseInsensitiveButRejectsUnknownServers() {
+        assertThat(BrokerTimeConverter.forServer("exness-mt5trial10").ruleId())
+                .isEqualTo(BrokerTimeConverter.RULE_EXNESS_UTC0_V1);
+        assertThat(BrokerTimeConverter.forServer("MetaQuotes-Demo").ruleId())
+                .isEqualTo(BrokerTimeConverter.RULE_MQDEMO_EET_EU_V1);
+        assertThatThrownBy(() -> BrokerTimeConverter.forServer("Unverified-Broker"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("No verified broker time rule");
+        assertThatThrownBy(() -> BrokerTimeConverter.forServer(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("identity is missing");
+    }
+
     // Phase 0 agreed vectors (server wall clock -> UTC).
     @ParameterizedTest
     @CsvSource({

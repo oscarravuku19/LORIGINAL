@@ -69,35 +69,36 @@ class CandleService:
 
         tf = get_mt5_timeframe(timeframe)
 
-        # Ensure the symbol is selected/subscribed in the terminal.
-        # Required before copy_rates_* will return data.
+        # Resolve canonical instruments (for example EURUSD) to the exact broker
+        # symbol (for example EURUSDm) before every MT5 data operation.
         try:
-            if not mt5.symbol_select(symbol, True):
-                err = mt5.last_error()
-                logger.warning("symbol_select('%s') failed: %s", symbol, err)
-                # Non-fatal: some brokers succeed on copy_rates_* without select.
-        except Exception as exc:
-            logger.warning("symbol_select('%s') exception: %s", symbol, exc)
+            resolver = getattr(self._connection, "resolve_symbol", None)
+            broker_symbol = resolver(symbol) if callable(resolver) else symbol
+            if not mt5.symbol_select(broker_symbol, True):
+                logger.warning("symbol_select('%s') failed: %s", broker_symbol, mt5.last_error())
+        except (RuntimeError, ValueError) as exc:
+            logger.warning("Could not resolve MT5 symbol %s: %s", symbol, exc)
+            return []
 
         tfl = timeframe.upper()
         try:
             if start is None:
-                rates = mt5.copy_rates_from_pos(symbol, tf, 0, limit)
+                rates = mt5.copy_rates_from_pos(broker_symbol, tf, 0, limit)
                 current = int(rates[-1]["time"]) if rates is not None and len(rates) else None
                 lo, hi_excl, take = None, None, None
             else:
-                current = _current_bar_time(symbol, tf)
+                current = _current_bar_time(broker_symbol, tf)
                 if end_incl is not None:  # legacy inclusive range: unchanged semantics, raw int bounds
-                    rates = mt5.copy_rates_range(symbol, tf, start, end_incl)
+                    rates = mt5.copy_rates_range(broker_symbol, tf, start, end_incl)
                     lo, hi_excl, take = start, end_incl + 1, None
                 else:
                     cap = end_excl - 1 if end_excl is not None else None
                     if current is not None:
                         cap = current if cap is None else min(cap, current)
-                    rates = _forward_rates(symbol, tf, tfl, start, cap, limit)
+                    rates = _forward_rates(broker_symbol, tf, tfl, start, cap, limit)
                     lo, hi_excl, take = start, end_excl, limit
         except Exception as exc:
-            logger.error("MT5 copy_rates call failed for %s %s: %s", symbol, timeframe, exc)
+            logger.error("MT5 copy_rates call failed for %s %s: %s", broker_symbol, timeframe, exc)
             return []
 
         # None means MT5 returned an error — log it and return empty.
@@ -106,19 +107,19 @@ class CandleService:
             err = mt5.last_error()
             logger.warning(
                 "MT5 returned None for %s %s (from=%s, to=%s, limit=%d). last_error: %s",
-                symbol, timeframe, from_dt, to_dt, limit, err,
+                broker_symbol, timeframe, from_dt, to_dt, limit, err,
             )
             return []
 
         if len(rates) == 0:
-            logger.debug("MT5 returned 0 candles for %s %s.", symbol, timeframe)
+            logger.debug("MT5 returned 0 candles for %s %s.", broker_symbol, timeframe)
             return []
 
         candles: list[CandleData] = []
         rejected = 0
-        digits = symbol_digits(symbol)
+        digits = symbol_digits(broker_symbol)
 
-        for r in _clean_rates(rates, symbol, timeframe, lo, hi_excl, current):
+        for r in _clean_rates(rates, broker_symbol, timeframe, lo, hi_excl, current):
             try:
                 # MT5 returns a NumPy structured array.
                 # Field access uses r["field"], not r.get("field").
@@ -169,7 +170,7 @@ class CandleService:
 
         if take is not None:
             candles = candles[:take]
-        logger.info("Fetched %d candles for %s %s.", len(candles), symbol, timeframe)
+        logger.info("Fetched %d candles for %s %s.", len(candles), broker_symbol, timeframe)
         return candles
 
     def get_latest_tick(self, symbol: str) -> TickData | None:
@@ -180,20 +181,23 @@ class CandleService:
         if not MT5_AVAILABLE or not self._connection.ensure_connected():
             return None
 
-        # Ensure symbol is selected before requesting tick data.
+        # Resolve canonical symbol names to the broker's exact terminal symbol.
         try:
-            mt5.symbol_select(symbol, True)
-        except Exception:
-            pass
+            resolver = getattr(self._connection, "resolve_symbol", None)
+            broker_symbol = resolver(symbol) if callable(resolver) else symbol
+            mt5.symbol_select(broker_symbol, True)
+        except (RuntimeError, ValueError) as exc:
+            logger.warning("Could not resolve MT5 tick symbol %s: %s", symbol, exc)
+            return None
 
         try:
-            tick = mt5.symbol_info_tick(symbol)
+            tick = mt5.symbol_info_tick(broker_symbol)
             if tick is None:
                 err = mt5.last_error()
-                logger.warning("No tick data for %s. last_error: %s", symbol, err)
+                logger.warning("No tick data for %s. last_error: %s", broker_symbol, err)
                 return None
 
-            digits = symbol_digits(symbol)
+            digits = symbol_digits(broker_symbol)
             bid = mt5_price(tick.bid, digits)
             ask = mt5_price(tick.ask, digits)
             raw_s = int(tick.time)
@@ -210,7 +214,7 @@ class CandleService:
                 digits=digits,
             )
         except Exception as exc:
-            logger.error("Error fetching tick for %s: %s", symbol, exc)
+            logger.error("Error fetching tick for %s: %s", broker_symbol, exc)
             return None
 
 

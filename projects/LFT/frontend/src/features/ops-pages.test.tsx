@@ -81,15 +81,36 @@ describe('Trade Operations', () => {
     vi.mocked(cand.getExecutionStatus).mockResolvedValue({ enabled: true, message: null, killSwitchEngaged: false, reasons: [], accountMode: 'DEMO' });
     vi.mocked(cand.getCandidates).mockResolvedValue([candidate()]);
     vi.mocked(cand.getCandidate).mockResolvedValue(candidateDetail());
-    vi.mocked(cand.executeCandidate).mockResolvedValue({ message: 'Order filled on demo.' });
+    vi.mocked(cand.prepareCandidate).mockResolvedValue({
+      confirmationToken: 'single-use-preview-token',
+      expiresAt: '2026-12-10T10:00:00Z',
+      account: '486411365@Exness-MT5Trial10',
+      accountMode: 'DEMO',
+      accountCurrency: 'USD',
+      symbol: 'EURUSD',
+      side: 'BUY',
+      volume: 0.1,
+      approvedEntry: 1.1025,
+      liveEntry: 1.10251,
+      stopLoss: 1.1,
+      takeProfit: 1.1075,
+      riskAmount: 25,
+      riskPercent: 0.1,
+      rewardRisk: 2,
+      riskDecisionId: 'risk-1',
+    });
+    vi.mocked(cand.confirmCandidate).mockResolvedValue({ message: 'Order filled on demo.' });
     renderUi(<TradeOperationsPage />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Open candidate EURUSD' }));
     await userEvent.click(await screen.findByRole('button', { name: /Execute on demo account/ }));
     const dialog = await screen.findByRole('dialog');
     expect(cand.executeCandidate).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Execute' }));
-    expect(cand.executeCandidate).toHaveBeenCalledWith('cand-1');
+    expect(cand.prepareCandidate).toHaveBeenCalledWith('cand-1');
+    expect(await within(dialog).findByText('486411365@Exness-MT5Trial10')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm DEMO order' }));
+    expect(cand.confirmCandidate).toHaveBeenCalledWith('cand-1', 'single-use-preview-token');
+    expect(cand.executeCandidate).not.toHaveBeenCalled();
     expect(await within(dialog).findByText(/Order filled on demo\./)).toBeInTheDocument();
   });
 
@@ -282,6 +303,7 @@ describe('System Monitor and data health', () => {
     vi.mocked(mon.getSystemMonitor).mockResolvedValue({
       components: [{ name: 'python', status: 'DOWN', detail: 'connection refused', checkedAt: null }],
       scanner: null, lastSuccessfulScanAt: null, errors: ['scan failed'], warnings: [],
+      systemState: 'DEGRADED', tradingReady: false,
     });
     vi.mocked(mon.getDataHealth).mockResolvedValue([{ symbol: 'EURUSD', timeframe: 'H1', status: 'STALE', lastBarUtc: null, lastTickUtc: null, ageSeconds: 7200, message: 'no new bars' }]);
     renderUi(<OpsMonitor />);

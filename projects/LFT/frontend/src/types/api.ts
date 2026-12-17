@@ -76,6 +76,20 @@ export interface InstrumentResponse {
   createdAt: IsoInstant;
 }
 
+export interface BrokerInstrumentResponse {
+  id: string;
+  instrumentId: string;
+  canonicalSymbol: string;
+  brokerName: string;
+  brokerSymbol: string;
+  pricePrecision: number;
+  volumeMin: number | null;
+  volumeMax: number | null;
+  volumeStep: number | null;
+  contractSize: number | null;
+  active: boolean;
+}
+
 export interface MarketStatusResponse {
   pythonServiceAvailable: boolean;
   mt5Connected: boolean;
@@ -83,6 +97,15 @@ export interface MarketStatusResponse {
   availableInstruments: number;
   lastSyncedAt: IsoInstant | null;
   checkedAt: IsoInstant;
+}
+
+export interface CandleSourceResponse {
+  brokerInstrumentId: string;
+  brokerName: string;
+  brokerSymbol: string;
+  active: boolean;
+  candleCount: number;
+  latestCandleTime: IsoInstant;
 }
 
 export interface CandleResponse {
@@ -125,6 +148,20 @@ export type TrendDirection = 'BULLISH' | 'BEARISH' | 'SIDEWAYS';
 export type TrendStrength = 'STRONG' | 'MODERATE' | 'WEAK';
 export type VolatilityRegime = 'HIGH' | 'MEDIUM' | 'LOW';
 
+export interface AnalysisComputeResponse {
+  symbol: string;
+  timeframe: string;
+  barsAnalysed: number;
+  indicatorsPersisted: number;
+  classificationsPersisted: number;
+  swingPointsPersisted: number;
+  srLevelsPersisted: number;
+  structureEventsPersisted: number;
+  fvgZonesPersisted: number;
+  liquidityZonesPersisted: number;
+  warnings: string[];
+}
+
 export interface MarketClassificationResponse {
   id: string;
   symbol: string;
@@ -160,6 +197,41 @@ export interface SwingPointResponse {
   price: number;
   lookback: number;
   confirmed: boolean;
+}
+
+export interface StructureEventResponse {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  eventType: 'BOS' | 'CHOCH' | string;
+  direction: 'BULLISH' | 'BEARISH' | string;
+  levelPrice: number;
+  pivotTime: IsoInstant;
+  confirmationTime: IsoInstant;
+  breakTime: IsoInstant;
+  closePrice: number;
+  description: string;
+}
+
+export interface LiquidityZoneResponse {
+  id: string; symbol: string; timeframe: string;
+  zoneType: 'EQUAL_HIGHS' | 'EQUAL_LOWS' | string;
+  levelPrice: number; zoneLow: number; zoneHigh: number; tolerance: number;
+  touchCount: number; firstSeenAt: IsoInstant; lastSeenAt: IsoInstant;
+}
+
+export interface FairValueGapResponse {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  direction: 'BULLISH' | 'BEARISH' | string;
+  lowerPrice: number;
+  upperPrice: number;
+  gapSize: number;
+  firstCandleTime: IsoInstant;
+  formationTime: IsoInstant;
+  mitigationTime: IsoInstant | null;
+  status: 'ACTIVE' | 'PARTIALLY_FILLED' | 'FILLED' | string;
 }
 
 export interface SupportResistanceLevelResponse {

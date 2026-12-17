@@ -36,9 +36,13 @@ function Start-Python {
         return
     }
     $dir = Join-Path $Root 'python-services'
+    $pythonExe = Join-Path $dir '.venv\Scripts\python.exe'
+    if (-not (Test-Path $pythonExe)) {
+        throw "LFT Python virtual environment not found at $pythonExe. Create it and install requirements.txt before starting Python."
+    }
     $log = Join-Path $RunDir 'python.log'
     $err = Join-Path $RunDir 'python.err.log'
-    $p = Start-Process -FilePath 'python' -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$($Ports['Python'])" `
+    $p = Start-Process -FilePath $pythonExe -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$($Ports['Python'])" `
         -WorkingDirectory $dir -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
     Set-Content -Path (Join-Path $RunDir 'python.pid') -Value $p.Id
     Write-Component 'Python' 'STARTING' "pid $($p.Id), logs $log / $err (wait ~5 s, then scripts\lft-check.ps1)"

@@ -11,6 +11,7 @@ from app.config.settings import settings
 from app.mt5.connection import Mt5ConnectionManager
 from app.services.candle_service import CandleService
 from app.services.instrument_service import InstrumentService
+from app.services.historical_tick_spread_store import HistoricalTickSpreadStore
 
 
 @lru_cache(maxsize=1)
@@ -30,3 +31,8 @@ def get_instrument_service() -> InstrumentService:
 @lru_cache(maxsize=1)
 def get_candle_service() -> CandleService:
     return CandleService(get_connection_manager())
+
+
+@lru_cache(maxsize=1)
+def get_historical_tick_spread_store() -> HistoricalTickSpreadStore:
+    return HistoricalTickSpreadStore()

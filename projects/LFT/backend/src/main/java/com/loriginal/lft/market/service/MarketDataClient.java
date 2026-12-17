@@ -1,6 +1,7 @@
 package com.loriginal.lft.market.service;
 
 import com.loriginal.lft.market.dto.PythonCandleDto;
+import com.loriginal.lft.market.dto.PythonHistoricalSpreadDto;
 import com.loriginal.lft.market.dto.PythonInstrumentDto;
 import com.loriginal.lft.market.dto.PythonMt5StatusDto;
 import org.slf4j.Logger;
@@ -167,4 +168,31 @@ public class MarketDataClient {
             throw new MarketDataException("Python service unavailable for " + uri + ": " + e.getMessage(), e);
         }
     }
+    // ── Historical tick spreads ──────────────────────────────────────────────
+
+    /**
+     * Read persisted per-bar tick spread aggregates. This endpoint is read-only
+     * and does not contact MT5; missing rows remain missing and are never
+     * synthesized from candle spreads.
+     */
+    public List<PythonHistoricalSpreadDto> getHistoricalSpreads(
+            String brokerSymbol, String timeframe, long serverFrom, long serverTo) {
+        String uri = UriComponentsBuilder.fromPath("/mt5/historical-spreads")
+                .queryParam("symbol", brokerSymbol)
+                .queryParam("timeframe", timeframe)
+                .queryParam("server_from", serverFrom)
+                .queryParam("server_to", serverTo)
+                .build().encode().toUriString();
+        try {
+            List<PythonHistoricalSpreadDto> result = restClient.get().uri(uri).retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return result != null ? result : List.of();
+        } catch (RestClientResponseException e) {
+            throw new MarketDataException("Python service rejected " + uri + ": HTTP "
+                    + e.getStatusCode().value() + " " + e.getResponseBodyAsString(StandardCharsets.UTF_8), e);
+        } catch (RestClientException e) {
+            throw new MarketDataException("Python service unavailable for " + uri + ": " + e.getMessage(), e);
+        }
+    }
+
 }

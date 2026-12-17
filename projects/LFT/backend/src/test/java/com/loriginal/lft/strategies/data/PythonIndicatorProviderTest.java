@@ -32,7 +32,7 @@ class PythonIndicatorProviderTest {
     private static final IndicatorSpec SPEC = new IndicatorSpec(List.of(2), 2, 2);
 
     private static PythonAnalysisResponse resp(int analysed, PythonIndicatorPoint... pts) {
-        return new PythonAnalysisResponse("EURUSD", "H1", analysed, List.of(pts), List.of(), List.of(), List.of(), List.of());
+        return new PythonAnalysisResponse("EURUSD", "H1", analysed, List.of(pts), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     private static PythonIndicatorPoint pt(Instant t, String ind, int period, String v) {

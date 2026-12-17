@@ -63,12 +63,14 @@ if (Test-PortListening $Ports['Frontend']) {
 }
 
 # Execution is BLOCKED unless an operator enabled it; these scripts never enable it.
-Write-Component 'Execution' 'BLOCKED' 'demo orders disabled unless LFT_EXECUTION_DEMO_ORDERS_ENABLED=true (these scripts never set it)'
-$states['execution'] = 'BLOCKED'
+# Execution readiness is deliberately separate from application/service health.
+# A healthy stack can correctly have trading execution BLOCKED by default.
+Write-Component 'Execution readiness' 'BLOCKED' 'demo orders disabled unless LFT_EXECUTION_DEMO_ORDERS_ENABLED=true (these scripts never set it)'
 
 $overall = Get-OverallState $states
 Write-Host ''
-Write-Host "Overall: $overall"
+Write-Host "Application health: $overall"
+Write-Host 'Execution readiness: BLOCKED (safety default)'
 if ($overall -ne 'HEALTHY') {
     Write-Host 'Troubleshooting:'
     Write-Host '  PostgreSQL UNAVAILABLE -> start the Windows service or: powershell -File scripts\lft-start.ps1 -Component postgres'

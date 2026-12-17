@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * rather than guess.</p>
  *
  * @param tradeMode    SYMBOL_TRADE_MODE as text: DISABLED, LONGONLY, SHORTONLY, CLOSEONLY, FULL
- * @param fillingMode  SYMBOL_FILLING_MODE bit flags (1 = FOK, 2 = IOC)
+ * @param fillingMode  raw SYMBOL_FILLING_MODE bit flags (1 = FOK, 2 = IOC); text label remains available separately in Python
  * @param spreadPoints current spread in points
  * @param tickTimeMsc  last tick time, raw broker server wall-clock milliseconds (convert with BrokerTimeConverter)
  */
@@ -37,7 +37,7 @@ public record SymbolSpec(
         @JsonProperty("freeze_level") Integer freezeLevel,
         @JsonProperty("spread_points") Integer spreadPoints,
         @JsonProperty("trade_mode") String tradeMode,
-        @JsonProperty("filling_mode") Integer fillingMode,
+        @JsonProperty("filling_mode_flags") Integer fillingMode,
         @JsonProperty("bid") BigDecimal bid,
         @JsonProperty("ask") BigDecimal ask,
         @JsonProperty("tick_time_msc") Long tickTimeMsc

@@ -96,9 +96,9 @@ public class SystemMonitorController {
         } catch (RuntimeException ignored) {
             // lifecycle tables absent
         }
-        String scanState = !scan.enabled() ? "BLOCKED"
+        String scanState = !scan.autoEnabled() ? "BLOCKED"
                 : scan.lastRun() != null && "FAILED".equals(scan.lastRun().status()) ? "DEGRADED" : "HEALTHY";
-        components.add(new Component("scanner", scanState, (scan.enabled() ? "scheduled" : "disabled (manual scans only)")
+        components.add(new Component("scanner", scanState, (scan.autoEnabled() ? "scheduled" : "disabled (manual scans only)")
                 + (scan.lastRun() == null ? ", no run yet" : ", last run " + scan.lastRun().status())));
         if (scan.lastRun() != null && "FAILED".equals(scan.lastRun().status())) warnings.add("Last scan FAILED: " + scan.lastRun().message());
 

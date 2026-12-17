@@ -76,8 +76,12 @@ class ExecutionServiceTest {
     }
 
     private static BrokerAccount account(String mode) {
+        return account(mode, true, true);
+    }
+
+    private static BrokerAccount account(String mode, boolean tradeAllowed, boolean tradeExpert) {
         return new BrokerAccount(116728040L, "MetaQuotes-Demo", "MetaQuotes", "USD", new BigDecimal("100000"), new BigDecimal("100000"),
-                BigDecimal.ZERO, new BigDecimal("100000"), null, 100, mode, true, true);
+                BigDecimal.ZERO, new BigDecimal("100000"), null, 100, mode, tradeAllowed, tradeExpert);
     }
 
     /** Live EURUSD quote (tick 0.00001, stops level 0). */
@@ -96,7 +100,7 @@ class ExecutionServiceTest {
     /** The PRE_EXECUTION approval: only its entry, SL, TP and volume may be sent. */
     private static RiskDecision approval() {
         return new RiskDecision(RiskDecision.Outcome.APPROVED, "EURUSD", TradeIntent.Side.BUY, new BigDecimal("0.94"),
-                null, null, null, "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
+                new BigDecimal("100.00"), new BigDecimal("0.10"), new BigDecimal("2.00"), "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
                 new BigDecimal("1.09985"), new BigDecimal("1.10780"));
     }
 
@@ -168,6 +172,24 @@ class ExecutionServiceTest {
     }
 
     @Test
+    void accountTradingPermissionsMustBeExplicitlyEnabled() {
+        when(broker.account()).thenReturn(account("DEMO", false, true));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("trade_allowed");
+        when(broker.account()).thenReturn(account("DEMO", true, false));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("trade_expert");
+        verifyNoInteractions(client);
+        verify(lifecycle, never()).preExecutionRisk(any());
+    }
+
+    @Test
+    void accountTradingPermissionsAreRecheckedAtAuthorization() {
+        when(broker.account()).thenReturn(account("DEMO"), account("DEMO", true, false));
+        assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
+                .hasMessageContaining("Authorization refused").hasMessageContaining("trade_expert");
+        verifyNoInteractions(client);
+    }
+
+    @Test
     void freshRiskRejectionBlocksExecution() {
         when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, rejected(), DECISION_ID));
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("Pre-execution risk check REJECTED");
@@ -219,10 +241,26 @@ class ExecutionServiceTest {
     }
 
     @Test
+    void tighterApprovedStopThanTheStructuralStopIsAllowed() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate,
+                mismatched("EURUSD", TradeIntent.Side.BUY, new BigDecimal("1.10000"), new BigDecimal("1.10780"),
+                        new BigDecimal("1.10250"), NOW), DECISION_ID));
+        when(client.send(any(), anyString())).thenReturn(result("REJECTED", false));
+
+        ExecutionService.ExecutionOutcome outcome = enabled().execute(candidate.id(), "op");
+
+        assertThat(outcome.result().status()).isEqualTo("REJECTED");
+        @SuppressWarnings({ "unchecked", "rawtypes" })
+        ArgumentCaptor<Map> request = ArgumentCaptor.forClass(Map.class);
+        verify(client).send(request.capture(), eq("t0ken"));
+        assertThat(request.getValue().get("sl")).isEqualTo("1.1");
+    }
+
+    @Test
     void quoteMovedAfterApprovalIsRefused() {
         when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10490", "1.10500"));
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op"))
-                .hasMessageContaining("Authorization refused").hasMessageContaining("quote moved");
+                .hasMessageContaining("Authorization refused").hasMessageContaining("R:R below");
         verifyNoInteractions(client);
     }
 
@@ -291,6 +329,98 @@ class ExecutionServiceTest {
                 .thenReturn(false);
         assertThatThrownBy(() -> enabled().execute(candidate.id(), "op")).hasMessageContaining("idempotency");
         verifyNoInteractions(client);
+    }
+
+    // ── reviewed preview / confirmation ─────────────────────────────────────
+
+    @Test
+    void prepareReturnsExactPreviewWithoutRecordingOrSending() {
+        ExecutionService.ExecutionPreview preview = enabled().prepare(candidate.id(), "op");
+
+        assertThat(preview.confirmationToken()).isNotBlank();
+        assertThat(preview.expiresAt()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(preview.account()).isEqualTo(ACCOUNT);
+        assertThat(preview.accountMode()).isEqualTo("DEMO");
+        assertThat(preview.symbol()).isEqualTo("EURUSD");
+        assertThat(preview.side()).isEqualTo("BUY");
+        assertThat(preview.volume()).isEqualByComparingTo("0.94");
+        assertThat(preview.approvedEntry()).isEqualByComparingTo("1.10250");
+        assertThat(preview.liveEntry()).isEqualByComparingTo("1.10250");
+        assertThat(preview.stopLoss()).isEqualByComparingTo("1.09985");
+        assertThat(preview.takeProfit()).isEqualByComparingTo("1.10780");
+        assertThat(preview.riskAmount()).isEqualByComparingTo("100.00");
+        assertThat(preview.riskPercent()).isEqualByComparingTo("0.10");
+        assertThat(preview.rewardRisk()).isEqualByComparingTo("2.00");
+        verify(repo, never()).insertExecutionRequest(any(), any(), any(), anyString(), anyString(), any(), any(), any(), any(), any(), anyString(), any());
+        verify(lifecycle, never()).transition(any(), any(), anyString(), anyString(), any());
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void confirmationConsumesPreviewAndSendsOnlyAfterExactRevalidation() {
+        when(client.send(any(), anyString())).thenReturn(result("FILLED", true));
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+
+        ExecutionService.ExecutionOutcome outcome = service.confirm(candidate.id(), preview.confirmationToken(), "op");
+
+        assertThat(outcome.result().status()).isEqualTo("FILLED");
+        verify(client, times(1)).send(any(), eq("t0ken"));
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
+                .hasMessageContaining("missing, expired or already used");
+        verify(client, times(1)).send(any(), eq("t0ken"));
+    }
+
+    @Test
+    void confirmationAllowsFreshDecisionRowIdWhenAllReviewedValuesAreUnchanged() {
+        when(client.send(any(), anyString())).thenReturn(result("FILLED", true));
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(
+                new PreExecutionRisk(candidate, approval(), UUID.randomUUID()),
+                new PreExecutionRisk(candidate, approval(), UUID.randomUUID()));
+
+        ExecutionService.ExecutionOutcome outcome = service.confirm(candidate.id(), preview.confirmationToken(), "op");
+
+        assertThat(outcome.result().status()).isEqualTo("FILLED");
+        verify(client, times(1)).send(any(), eq("t0ken"));
+    }
+
+    @Test
+    void confirmationRefusesWhenLiveQuoteChangesAfterReview() {
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+        when(broker.symbolSpec("EURUSD")).thenReturn(quote("1.10250", "1.10260"));
+
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
+                .hasMessageContaining("live entry");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void confirmationTokenIsBoundToActorAndCandidateAndCannotBeReused() {
+        ExecutionService service = enabled();
+        ExecutionService.ExecutionPreview preview = service.prepare(candidate.id(), "op");
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "another-user"))
+                .hasMessageContaining("does not belong");
+        assertThatThrownBy(() -> service.confirm(candidate.id(), preview.confirmationToken(), "op"))
+                .hasMessageContaining("missing, expired or already used");
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void prepareRefusesWhenCashRiskMetricsAreMissing() {
+        when(lifecycle.preExecutionRisk(candidate.id())).thenReturn(new PreExecutionRisk(candidate, approvalWithoutRiskMetrics(), DECISION_ID));
+        assertThatThrownBy(() -> enabled().prepare(candidate.id(), "op"))
+                .hasMessageContaining("missing a positive cash risk");
+        verifyNoInteractions(client);
+        verify(repo, never()).insertExecutionRequest(any(), any(), any(), anyString(), anyString(), any(), any(), any(), any(), any(), anyString(), any());
+    }
+
+    private static RiskDecision approvalWithoutRiskMetrics() {
+        return new RiskDecision(RiskDecision.Outcome.APPROVED, "EURUSD", TradeIntent.Side.BUY, new BigDecimal("0.94"),
+                null, null, null, "USD", List.of(), List.of(), Map.of(), NOW, new BigDecimal("1.10250"),
+                new BigDecimal("1.09985"), new BigDecimal("1.10780"));
     }
 
     // ── outcomes (mocked client) ───────────────────────────────────────────

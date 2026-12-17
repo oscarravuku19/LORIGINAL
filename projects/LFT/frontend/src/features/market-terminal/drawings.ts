@@ -1,7 +1,7 @@
 import { formatPrice } from '../../utils/format';
 import { formatServerTime, readBrokerWall, type BrokerWallSeconds } from './brokerTime';
 import type { OverlayId, OverlayOrigin, Visibility } from './overlays';
-import type { SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
+import type { FairValueGapResponse, LiquidityZoneResponse, StructureEventResponse, SupportResistanceLevelResponse, SwingPointResponse } from '../../types/api';
 import type { ScanReport } from '../../types/strategy';
 
 export interface DrawingDetail {
@@ -24,6 +24,8 @@ export interface ZoneDrawing extends Base {
   low: number;
   high: number;
   from: BrokerWallSeconds | null;
+  direction?: 'BULLISH' | 'BEARISH';
+  status?: 'ACTIVE' | 'PARTIALLY_FILLED' | 'FILLED';
 }
 
 export interface MarkerDrawing extends Base {
@@ -64,6 +66,110 @@ export function srToDrawings(levels: SupportResistanceLevelResponse[], symbol: s
       ],
     };
   });
+}
+
+export function fvgToDrawings(gaps: FairValueGapResponse[], symbol: string, timeframe: string, digits: number): ZoneDrawing[] {
+  const out: ZoneDrawing[] = [];
+  for (const gap of gaps) {
+    if (gap.direction !== 'BULLISH' && gap.direction !== 'BEARISH') continue;
+    if (gap.status !== 'ACTIVE' && gap.status !== 'PARTIALLY_FILLED' && gap.status !== 'FILLED') continue;
+    if (!Number.isFinite(gap.lowerPrice) || !Number.isFinite(gap.upperPrice) || !Number.isFinite(gap.gapSize) || gap.upperPrice <= gap.lowerPrice) continue;
+    const from = readBrokerWall(gap.formationTime);
+    if (from === null) continue;
+    const range = `${formatPrice(gap.lowerPrice, digits)} – ${formatPrice(gap.upperPrice, digits)}`;
+    out.push({
+      id: `fvg-${gap.id}`,
+      kind: 'zone',
+      overlay: 'fvg',
+      origin: 'LFT_ANALYSIS',
+      title: `${gap.direction} FVG ${range}`,
+      low: gap.lowerPrice,
+      high: gap.upperPrice,
+      from,
+      direction: gap.direction,
+      status: gap.status,
+      details: [
+        { label: 'Pattern', value: 'Three-candle Fair Value Gap' },
+        { label: 'Direction', value: gap.direction },
+        { label: 'Price range', value: range },
+        { label: 'Gap size', value: formatPrice(gap.gapSize, digits) },
+        { label: 'First candle', value: formatServerTime(readBrokerWall(gap.firstCandleTime), false) },
+        { label: 'Formation candle', value: formatServerTime(from, false) },
+        { label: 'Mitigated', value: gap.mitigationTime ? formatServerTime(readBrokerWall(gap.mitigationTime), false) : 'Not yet mitigated' },
+        { label: 'Status', value: gap.status.replaceAll('_', ' ') },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Source analysis', value: `Persisted FVG analysis · GET /api/v1/analysis/${symbol}/fvg-zones` },
+        { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    });
+  }
+  return out;
+}
+
+
+export function liquidityToDrawings(zones: LiquidityZoneResponse[], symbol: string, timeframe: string, digits: number): ZoneDrawing[] {
+  const out: ZoneDrawing[] = [];
+  for (const zone of zones) {
+    if (zone.zoneType !== 'EQUAL_HIGHS' && zone.zoneType !== 'EQUAL_LOWS') continue;
+    if (![zone.levelPrice, zone.zoneLow, zone.zoneHigh, zone.tolerance].every(Number.isFinite) || zone.zoneHigh <= zone.zoneLow || zone.touchCount < 2) continue;
+    const from = readBrokerWall(zone.firstSeenAt);
+    if (from === null) continue;
+    const highPool = zone.zoneType === 'EQUAL_HIGHS';
+    out.push({
+      id: `liq-${zone.id}`, kind: 'zone', overlay: 'liquidity', origin: 'LFT_ANALYSIS',
+      title: `${highPool ? 'Equal highs' : 'Equal lows'} ${formatPrice(zone.levelPrice, digits)}`,
+      low: zone.zoneLow, high: zone.zoneHigh, from,
+      details: [
+        { label: 'Pattern', value: highPool ? 'Equal highs (buy-side liquidity)' : 'Equal lows (sell-side liquidity)' },
+        { label: 'Liquidity level', value: formatPrice(zone.levelPrice, digits) },
+        { label: 'Price range', value: `${formatPrice(zone.zoneLow, digits)} – ${formatPrice(zone.zoneHigh, digits)}` },
+        { label: 'Matching pivots', value: String(zone.touchCount) },
+        { label: 'Matching tolerance', value: formatPrice(zone.tolerance, digits) },
+        { label: 'First pivot', value: formatServerTime(from, false) },
+        { label: 'Last pivot', value: formatServerTime(readBrokerWall(zone.lastSeenAt), false) },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Source analysis', value: `Confirmed swing clustering · GET /api/v1/analysis/${symbol}/liquidity-zones` },
+        { label: 'Origin', value: 'LFT analysis (not a trade or sweep prediction)' },
+      ],
+    });
+  }
+  return out;
+}
+
+export function structureEventsToDrawings(events: StructureEventResponse[], symbol: string, timeframe: string, digits: number): MarkerDrawing[] {
+  const out: MarkerDrawing[] = [];
+  for (const event of events) {
+    if (event.eventType !== 'BOS' && event.eventType !== 'CHOCH') continue;
+    if (event.direction !== 'BULLISH' && event.direction !== 'BEARISH') continue;
+    const time = readBrokerWall(event.breakTime);
+    if (time === null || !Number.isFinite(event.closePrice) || !Number.isFinite(event.levelPrice)) continue;
+    const bullish = event.direction === 'BULLISH';
+    const type = event.eventType;
+    out.push({
+      id: `structure-${event.id}`,
+      kind: 'marker',
+      overlay: type === 'BOS' ? 'bos' : 'choch',
+      origin: 'LFT_ANALYSIS',
+      title: `${type} ${event.direction} ${formatPrice(event.levelPrice, digits)}`,
+      time,
+      price: event.closePrice,
+      position: bullish ? 'below' : 'above',
+      details: [
+        { label: 'Event', value: type },
+        { label: 'Direction', value: event.direction },
+        { label: 'Broken swing level', value: formatPrice(event.levelPrice, digits) },
+        { label: 'Break candle close', value: formatPrice(event.closePrice, digits) },
+        { label: 'Pivot time', value: formatServerTime(readBrokerWall(event.pivotTime), false) },
+        { label: 'Swing confirmed', value: formatServerTime(readBrokerWall(event.confirmationTime), false) },
+        { label: 'Break time', value: formatServerTime(time, false) },
+        { label: 'Detection timeframe', value: timeframe },
+        { label: 'Description', value: event.description },
+        { label: 'Source analysis', value: `Confirmed market structure · GET /api/v1/analysis/${symbol}/structure-events` },
+        { label: 'Origin', value: 'LFT analysis (not a trade)' },
+      ],
+    });
+  }
+  return out;
 }
 
 export function swingsToDrawings(swings: SwingPointResponse[], symbol: string, timeframe: string, digits: number): MarkerDrawing[] {

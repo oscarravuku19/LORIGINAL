@@ -79,10 +79,10 @@ class BacktestEngineTest {
         assertThat(t.risk().outcome()).isEqualTo("APPROVED");
         assertThat(t.risk().volume()).isEqualByComparingTo("1");
 
-        // the risk engine saw the decision-time quote: bid = next open, ask = bid + spread
+        // the risk engine saw the first executable quote, not a future quote at signal time
         assertThat(risk.contexts).hasSize(1);
         var ctx = risk.contexts.getFirst();
-        assertThat(ctx.now()).isEqualTo(close(0));
+        assertThat(ctx.now()).isEqualTo(BASE.plusSeconds(3600));
         assertThat(ctx.specs().get("EURUSD").bid()).isEqualByComparingTo("1.1002");
         assertThat(ctx.specs().get("EURUSD").ask()).isEqualByComparingTo("1.1003");
         assertThat(ctx.account().equity()).isEqualByComparingTo("10000");
@@ -95,6 +95,58 @@ class BacktestEngineTest {
         assertThat(r.insufficientSample()).isTrue();
         assertThat(r.counts().tradesExecuted()).isEqualTo(1);
         assertThat(r.summary().endingBalance()).isEqualByComparingTo("10969.00");
+    }
+
+
+    @Test
+    void delayedFirstTickDefersRiskChecksAndEntryUntilTheQuoteExists() {
+        List<Bar> bars = h1Bars(
+                "1.1000 1.1005 1.0995 1.1000",
+                "1.1002 1.1020 1.0990 1.1010",
+                "1.1010 1.1020 1.1000 1.1015",
+                "1.1015 1.1020 1.1010 1.1015");
+        Instant firstQuote = BASE.plusSeconds(3600).plusSeconds(17).plusMillis(237);
+        HistoricalSeries base = BacktestFixtures.series("EURUSD", "H1", bars, 10);
+        List<Instant> times = new java.util.ArrayList<>(java.util.Collections.nCopies(bars.size(), null));
+        List<Integer> spreads = new java.util.ArrayList<>(java.util.Collections.nCopies(bars.size(), null));
+        times.set(1, firstQuote);
+        spreads.set(1, 9);
+        HistoricalSeries withTicks = new HistoricalSeries("EURUSD", "H1", base.bars(), base.spreadPoints(),
+                times, spreads, base.droppedNotClosed(), base.pages());
+        HistoricalBarSource source = (symbol, tf, from, to) -> withTicks;
+        StubRisk risk = new StubRisk();
+        ScriptedStrategy strategy = ScriptedStrategy.h1Only(1)
+                .at(close(0), candidate(Direction.BUY, close(0), "1.1000", "1.0950", "1.1100"));
+
+        BacktestReport report = new BacktestEngine(source, NO_INDICATORS, risk).run("delayed-quote",
+                Instant.parse("2030-01-01T00:00:00Z"), p(4), strategy, Map.of("EURUSD", EURUSD), "BROKER");
+
+        assertThat(risk.contexts).hasSize(1);
+        assertThat(risk.contexts.getFirst().now()).isEqualTo(firstQuote);
+        assertThat(risk.contexts.getFirst().specs().get("EURUSD").ask()).isEqualByComparingTo("1.10029");
+        assertThat(report.trades()).hasSize(1);
+        assertThat(report.trades().getFirst().entryTimeUtc()).isEqualTo(firstQuote);
+        assertThat(report.trades().getFirst().entryPrice()).isEqualByComparingTo("1.10030");
+    }
+
+    @Test
+    void barSpreadModeRejectsMissingFirstTickInsteadOfUsingTheLaterBarSpread() {
+        List<Bar> bars = h1Bars(
+                "1.1000 1.1005 1.0995 1.1000",
+                "1.1002 1.1020 1.0990 1.1010",
+                "1.1010 1.1020 1.1000 1.1015");
+        HistoricalBarSource source = (symbol, tf, from, to) ->
+                new HistoricalSeries(symbol, tf, bars, bars.stream().map(b -> 10).toList(), 0, 1);
+        StubRisk risk = new StubRisk();
+        ScriptedStrategy strategy = ScriptedStrategy.h1Only(1)
+                .at(close(0), candidate(Direction.BUY, close(0), "1.1000", "1.0950", "1.1100"));
+
+        BacktestReport report = new BacktestEngine(source, NO_INDICATORS, risk).run("missing-first-tick",
+                Instant.parse("2030-01-01T00:00:00Z"), p(3), strategy, Map.of("EURUSD", EURUSD), "BROKER");
+
+        assertThat(risk.contexts).isEmpty();
+        assertThat(report.trades()).isEmpty();
+        assertThat(report.rejectedCandidates()).anyMatch(r -> r.stage().equals("SPREAD_DATA"));
     }
 
     @Test
@@ -331,10 +383,26 @@ class BacktestEngineTest {
         HistoricalBarSource source = (s, tf, f, t) -> BacktestFixtures.series(s, tf, bars, null);
         BacktestEngine engine = new BacktestEngine(source, NO_INDICATORS, new StubRisk());
         assertThatThrownBy(() -> engine.run("x", Instant.now(), p(2), ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE"))
-                .isInstanceOf(BacktestDataException.class).hasMessageContaining("no spread");
+                .isInstanceOf(BacktestDataException.class).hasMessageContaining("has no spread");
         BacktestParams fallback = params(BASE, BASE.plusSeconds(7200), SpreadMode.BAR, 15, "1", "0", null);
         BacktestReport r = engine.run("x", Instant.now(), fallback, ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE");
         assertThat(r.counts().signalBarsEvaluated()).isEqualTo(2);
+        assertThat(r.warnings()).anyMatch(w -> w.contains("fixed fallback of 15 points is used"));
+    }
+
+    @Test
+    void barModeTreatsZeroSpreadAsUnavailableUnlessPositiveFallbackGiven() {
+        List<Bar> bars = h1Bars("1.1000 1.1005 1.0995 1.1000", "1.1000 1.1005 1.0995 1.1000");
+        HistoricalBarSource source = (s, tf, f, t) -> BacktestFixtures.series(s, tf, bars, 0);
+        BacktestEngine engine = new BacktestEngine(source, NO_INDICATORS, new StubRisk());
+        assertThatThrownBy(() -> engine.run("x", Instant.now(), p(2), ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE"))
+                .isInstanceOf(BacktestDataException.class).hasMessageContaining("has zero spread")
+                .hasMessageContaining("not treated as free execution");
+
+        BacktestParams fallback = params(BASE, BASE.plusSeconds(7200), SpreadMode.BAR, 15, "1", "0", null);
+        BacktestReport report = engine.run("x", Instant.now(), fallback, ScriptedStrategy.h1Only(1), Map.of("EURUSD", EURUSD), "TEST FIXTURE");
+        assertThat(report.counts().signalBarsEvaluated()).isEqualTo(2);
+        assertThat(report.warnings()).anyMatch(w -> w.contains("fixed fallback of 15 points is used"));
     }
 
     @Test

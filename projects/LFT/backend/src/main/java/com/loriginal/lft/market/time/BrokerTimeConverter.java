@@ -48,6 +48,8 @@ public final class BrokerTimeConverter {
 
     /** Rule id for MetaQuotes-Demo: EET/EEST via Europe/Athens, EU switch dates. */
     public static final String RULE_MQDEMO_EET_EU_V1 = "MQDEMO-EET-EU-v1";
+    /** Exness MT5 servers documented and observed to use UTC+0 year-round. */
+    public static final String RULE_EXNESS_UTC0_V1 = "EXNESS-UTC0-v1";
 
     private final String ruleId;
     private final ZoneId zone;
@@ -64,6 +66,29 @@ public final class BrokerTimeConverter {
         return new BrokerTimeConverter(RULE_MQDEMO_EET_EU_V1, ZoneId.of("Europe/Athens"));
     }
 
+    /** Fixed UTC converter for the Exness MT5 server. */
+    public static BrokerTimeConverter exnessUtc() {
+        return new BrokerTimeConverter(RULE_EXNESS_UTC0_V1, ZoneOffset.UTC);
+    }
+
+    /**
+     * Resolve only explicitly supported MT5 server identities. Unknown servers must never
+     * silently inherit another broker's timezone rule.
+     */
+    public static BrokerTimeConverter forServer(String server) {
+        if (server == null || server.isBlank()) {
+            throw new IllegalStateException("MT5 server identity is missing; refusing candle timestamp conversion.");
+        }
+        String identity = server.strip();
+        if ("Exness-MT5Trial10".equalsIgnoreCase(identity)) {
+            return exnessUtc();
+        }
+        if ("MetaQuotes-Demo".equalsIgnoreCase(identity)) {
+            return metaQuotesDemo();
+        }
+        throw new IllegalStateException("No verified broker time rule for MT5 server '" + identity + "'.");
+    }
+
     public String ruleId() {
         return ruleId;
     }
@@ -74,7 +99,7 @@ public final class BrokerTimeConverter {
 
     /** IANA tz database version used by this JVM for the zone (record it with converted data). */
     public String tzdbVersion() {
-        return ZoneRulesProvider.getVersions(zone.getId()).lastKey();
+        return rules.isFixedOffset() ? "fixed" : ZoneRulesProvider.getVersions(zone.getId()).lastKey();
     }
 
     // ── Server wall clock → UTC ──────────────────────────────────────────────

@@ -34,6 +34,7 @@ def test_spec_mapping(client, fake):
     assert j["digits"] == 5 and j["point"] == "1e-05" or j["point"] == "0.00001"
     assert j["bid"] == "1.10000" and j["ask"] == "1.10012"
     assert j["trade_mode"] == "FULL" and j["filling_mode"] == "FOK"
+    assert j["filling_mode_flags"] == 1
     assert j["stops_level"] == 10 and j["spread_points"] == 12 and j["tick_time_msc"] == 1_800_000_000_123
     assert j["volume_step"] == "0.01"
 
@@ -49,6 +50,7 @@ def test_spec_missing_attributes_are_null(client, fake):
     fake.symbols["EURUSD"] = SimpleNamespace(digits=5, point=0.00001)
     j = client.get("/symbols/EURUSD/spec").json()
     assert j["volume_min"] is None and j["trade_mode"] is None and j["filling_mode"] is None
+    assert j["filling_mode_flags"] is None
 
 
 def test_positions_mapping(client, fake):

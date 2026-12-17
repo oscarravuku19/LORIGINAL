@@ -152,6 +152,11 @@ class ExecutionService:
             acct = self._accounts.get_account()
         except Mt5Unavailable:
             return ["Connected account cannot be determined (MT5 unavailable)."]
+        # MT5 permissions must be explicitly true; missing/unknown values fail closed.
+        if acct.trade_allowed is not True:
+            return ["MT5 account trade_allowed is not true."]
+        if acct.trade_expert is not True:
+            return ["MT5 account trade_expert is not true."]
         key = f"{acct.login}@{acct.server}"
         if key.casefold() not in {a.casefold() for a in _allowed_accounts()}:
             return [f"Account {key} is not in LFT_EXECUTION_ALLOWED_ACCOUNTS."]
@@ -175,6 +180,10 @@ class ExecutionService:
             key = f"{login}@{server}"
             if key.casefold() not in {a.casefold() for a in _allowed_accounts()}:
                 reasons.append(f"Account {key} is not in LFT_EXECUTION_ALLOWED_ACCOUNTS.")
+            if acct.trade_allowed is not True:
+                reasons.append("MT5 account trade_allowed is not true.")
+            if acct.trade_expert is not True:
+                reasons.append("MT5 account trade_expert is not true.")
             if mode != "DEMO":
                 reasons.append(f"Account trade_mode is {mode}; only DEMO is permitted.")
         except Mt5Unavailable:
@@ -529,12 +538,34 @@ class ExecutionService:
             if pos is not None:
                 out.position_ticket = _opt_int(getattr(pos, "ticket", None))
                 sl, tp = getattr(pos, "sl", 0) or 0, getattr(pos, "tp", 0) or 0
-                out.sl_on_position = dec(sl) if sl else None
-                out.tp_on_position = dec(tp) if tp else None
-                out.protection_verified = bool(sl and tp)
-                details.append("SL/TP presence checked; values not compared with the original request.")
+                symbol = getattr(pos, "symbol", None)
+                info = self._info(symbol) if symbol else None
+                digits = getattr(info, "digits", None)
+                point = Decimal(str(getattr(info, "point", 0) or 0)) if info is not None else Decimal(0)
+                out.sl_on_position = dec(sl, digits if isinstance(digits, int) else None) if sl else None
+                out.tp_on_position = dec(tp, digits if isinstance(digits, int) else None) if tp else None
+
+                # A lookup is allowed to confirm protection only when the broker's historical
+                # order retains the originally requested SL/TP and the live position matches
+                # both values within half a point. Presence alone is not proof of protection.
+                historical = horders[0] if horders else None
+                requested_sl = dec(getattr(historical, "sl", None), digits if isinstance(digits, int) else None) if historical else None
+                requested_tp = dec(getattr(historical, "tp", None), digits if isinstance(digits, int) else None) if historical else None
+                half_point = point / 2
+                verified = (
+                    point > 0 and out.sl_on_position is not None and out.tp_on_position is not None
+                    and requested_sl is not None and requested_sl > 0
+                    and requested_tp is not None and requested_tp > 0
+                    and abs(out.sl_on_position - requested_sl) <= half_point
+                    and abs(out.tp_on_position - requested_tp) <= half_point
+                )
+                out.protection_verified = bool(verified)
+                if verified:
+                    out.details.append("SL/TP values verified against the broker's historical order within half a point.")
+                else:
+                    out.details.append("PROTECTION NOT VERIFIED: position SL/TP could not be matched to the broker's historical order.")
             else:
-                details.append("Position no longer open; protection not verifiable.")
+                out.details.append("Position no longer open; protection not verifiable.")
             return out
         if orders:
             return ExecutionResult(**base, status="UNCERTAIN", details=["Order is still active at the broker."])

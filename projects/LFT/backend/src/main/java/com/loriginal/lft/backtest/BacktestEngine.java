@@ -59,10 +59,8 @@ import java.util.TreeMap;
  *       At each T the strategy sees only bars with {@code closeTime <= T} (trend timeframe too), at most
  *       {@code barsToFetch} of them, quality VALID / INSUFFICIENT / STALE, exactly like the live scanner. A guard
  *       throws if a bar opening or closing after T is ever visible.</li>
- *   <li>A CANDIDATE becomes a {@link TradeIntent}; the {@link RiskEngine} receives a simulated {@link RiskContext}
- *       (account, open positions, UTC-day P/L, peak equity) and a quote of bid = open of the next bar and
- *       ask = bid + spread. APPROVED trades enter at the open of the next bar (BUY at ask + slippage, SELL at
- *       bid - slippage) with the approved volume.</li>
+ *   <li>A CANDIDATE queues an intent only. Preparation and risk checks run at the next bar's first recorded
+ *       tick (BAR spread mode), or at the next bar open (FIXED mode), using only information available then.</li>
  *   <li>Exits are checked on every later signal-timeframe bar (see assumptions in the report).</li>
  * </ol>
  *
@@ -80,17 +78,17 @@ public class BacktestEngine {
     static final List<String> ASSUMPTIONS = List.of(
             "Resolution: every bar of the signal timeframe is the finest data used. Intrabar order is unknown: if stop-loss and take-profit are both reachable inside one bar the stop-loss is taken (conservative).",
             "Bar prices are MT5 bid prices. BUY positions are opened at ask (= bar open + spread) and closed at bid; SELL positions are opened at bid and closed at ask (= bar price + spread).",
-            "Entry is at the open of the bar after the signal bar, only if that bar opens exactly at the signal bar's close (no weekend/holiday gap); otherwise the candidate is skipped.",
-            "Spread comes from the spread field of the bar being filled (spreadMode BAR) or a fixed number of points (FIXED). The MT5 bar spread is a single value per bar, not the tick-by-tick spread.",
+            "Entry is at the first recorded tick of the next contiguous bar in BAR mode (or its open in FIXED mode); preparation and risk checks run at that timestamp. Missing first-tick observations fail closed.",
+            "Entry spread in BAR mode is the stored first-tick spread; exit spread uses the MT5 per-bar spread. FIXED mode uses the configured fixed points for both. The per-bar spread is not tick-by-tick exit data.",
             "Slippage (points) is adverse on entry, on stop-loss fills and on time-based market exits; take-profit fills are exact. A stop gapped through is filled at the bar open (no extra slippage).",
             "Exit time: gap exits carry the bar open time, intrabar and time-based exits carry the bar close time (the true intrabar time is unknown). Month statistics use the exit time, session statistics the entry time.",
             "Commission = commissionPerLotPerSide x volume x 2, charged when the trade closes.",
-            "Trade preparation (when the risk engine is DefaultRiskEngine): the strategy take-profit is recomputed from the simulated executable entry (BUY ask = next open + spread, SELL bid = next open) by TradeIntentPreparer, exactly as live; deviation and maximum stop are re-checked there and by the risk engine. Rejections are reported with stage PREPARATION.",
+            "Trade preparation (when the risk engine is DefaultRiskEngine) runs at the scheduled entry quote; the strategy take-profit is recomputed from the simulated executable entry and deviation / maximum stop are re-checked before risk evaluation.",
             "Swap: when swapPerLotPerNight is supplied, each weekday 21:00 UTC rollover crossed while open charges that amount per lot (Wednesday counts 3 nights); the rates are constants (ASSUMED), real swaps change over time. Without rates swap is NOT MODELLED and the cost data is incomplete.",
             "Broker stop level: the risk engine rejects SL/TP closer than stops_level points to the simulated quote; freeze level is not modelled.",
             "Profit = price difference / trade_tick_size x trade_tick_value (profit or loss variant) x volume, using the spec snapshot in this report. Tick values of cross-currency instruments are constants taken from that snapshot; the real value drifts with the exchange rate, so money amounts of instruments whose profit currency is not the account currency are approximate (risk-based sizing and R multiples use the same constants and stay self-consistent).",
             "No margin / margin-call model, no partial fills, no requotes, no freeze-level behaviour, no trading-hours check beyond the risk engine's session rules.",
-            "One shared simulated account (marked DEMO so the risk engine's account checks apply) across all symbols; pending (approved but not yet filled) trades count as open positions for the risk checks.",
+            "One shared simulated account (marked DEMO so the risk engine's account checks apply) across all symbols. Pending intents are not treated as approved positions; risk is evaluated only when the scheduled quote becomes available.",
             "Positions still open after the last bar are closed at that bar's close (exitReason END_OF_DATA).",
             "Indicators are computed once per series (see class documentation): values differ slightly from the live 300/200-bar window because of EMA/RSI/ATR seeding.",
             "R multiple = net P/L / the risk amount planned by the risk engine for that trade.",
@@ -205,6 +203,8 @@ public class BacktestEngine {
         final long tfSeconds;
         final List<Bar> bars;
         final List<Integer> spreads;
+        final List<Instant> firstTickTimes;
+        final List<Integer> firstTickSpreads;
         final Map<String, List<BigDecimal>> ind;
         final long[] closeEpoch;
 
@@ -214,6 +214,8 @@ public class BacktestEngine {
             this.tfSeconds = tfSeconds;
             this.bars = hs.bars();
             this.spreads = hs.spreadPoints();
+            this.firstTickTimes = hs.firstTickTimeUtc();
+            this.firstTickSpreads = hs.firstTickSpreadPoints();
             this.ind = ind;
             this.closeEpoch = new long[bars.size()];
             for (int i = 0; i < closeEpoch.length; i++) closeEpoch[i] = bars.get(i).closeTimeUtc().getEpochSecond();
@@ -258,7 +260,8 @@ public class BacktestEngine {
         }
     }
 
-    private record Pending(TradeIntent intent, RiskDecision decision, int barIndex, Instant signalClose) {
+    private record Pending(TradeIntent intent, int barIndex, Instant signalClose, Instant entryTime,
+                           BigDecimal spreadPoints) {
     }
 
     private static final class SymState {
@@ -281,6 +284,9 @@ public class BacktestEngine {
     }
 
     private record Event(SymState st, int idx, Instant close) {
+    }
+
+    private record ReplayEvent(SymState st, int idx, Instant time, boolean entry) {
     }
 
     private final class Run {
@@ -336,33 +342,43 @@ public class BacktestEngine {
                         + strategy.signalTimeframe());
             }
             load();
-            List<Event> events = new ArrayList<>();
+            java.util.PriorityQueue<ReplayEvent> events = new java.util.PriorityQueue<>(
+                    Comparator.comparing(ReplayEvent::time)
+                            .thenComparing(ReplayEvent::entry)
+                            .thenComparingInt(e -> e.st().order));
             for (SymState st : states) {
                 Series s = st.signal;
                 for (int i = 0; i < s.bars.size(); i++) {
                     Bar b = s.bars.get(i);
                     if (!b.openTimeUtc().isBefore(p.fromUtc()) && !b.closeTimeUtc().isAfter(p.toUtc())) {
-                        events.add(new Event(st, i, b.closeTimeUtc()));
+                        events.add(new ReplayEvent(st, i, b.closeTimeUtc(), false));
                     }
                 }
             }
-            events.sort(Comparator.comparing(Event::close).thenComparingInt(e -> e.st().order));
             if (events.isEmpty()) {
                 warnings.add("no completed " + strategy.signalTimeframe() + " bar in the evaluation window: nothing was simulated");
             }
             equityCurve.add(new EquityPoint(p.fromUtc(), p.initialBalance()));
 
-            int gi = 0;
-            while (gi < events.size()) {
-                Instant t = events.get(gi).close();
-                int gj = gi;
-                while (gj < events.size() && events.get(gj).close().equals(t)) gj++;
-                List<Event> group = events.subList(gi, gj);
+            while (!events.isEmpty()) {
+                ReplayEvent first = events.poll();
+                Instant t = first.time();
+                if (first.entry()) {
+                    rollDay(t);
+                    processEntry(first.st(), first.idx(), t);
+                    continue;
+                }
+
+                List<Event> group = new ArrayList<>();
+                group.add(new Event(first.st(), first.idx(), t));
+                while (!events.isEmpty() && !events.peek().entry() && events.peek().time().equals(t)) {
+                    ReplayEvent next = events.poll();
+                    group.add(new Event(next.st(), next.idx(), t));
+                }
                 rollDay(t);
                 for (Event e : group) manageBar(e);
                 markToMarket(t);
-                for (Event e : group) decide(e, t);
-                gi = gj;
+                for (Event e : group) decide(e, t, events);
             }
             closeRemaining();
             return report();
@@ -410,8 +426,14 @@ public class BacktestEngine {
                 states.add(st);
                 SeriesCoverage sc = cov.stream().filter(c -> c.timeframe().equals(strategy.signalTimeframe())).findFirst().orElseThrow();
                 if (p.spreadMode() == SpreadMode.BAR && sc.bars() > 0 && sc.zeroOrMissingSpreadBars() * 20 > sc.bars()) {
-                    warnings.add(symbol + ": " + sc.zeroOrMissingSpreadBars() + " of " + sc.bars() + " " + sc.timeframe()
-                            + " bars report spread 0 or none; simulated spread cost is understated for those bars (consider spreadMode FIXED)");
+                    String spreadWarning = symbol + ": " + sc.zeroOrMissingSpreadBars() + " of " + sc.bars() + " " + sc.timeframe()
+                            + " bars report spread 0 or none";
+                    if (p.fixedSpreadPoints() != null && p.fixedSpreadPoints() > 0) {
+                        warnings.add(spreadWarning + "; configured fixed fallback of " + p.fixedSpreadPoints()
+                                + " points is used for those bars");
+                    } else {
+                        warnings.add(spreadWarning + "; BAR mode rejects zero/missing spread bars unless a positive fixedSpreadPoints fallback is configured");
+                    }
                 }
                 if (sc.barsInEvaluationWindow() == 0) {
                     warnings.add(symbol + ": no " + sc.timeframe() + " bars inside the evaluation window (history starts at " + sc.firstBarOpenUtc() + ")");
@@ -473,10 +495,14 @@ public class BacktestEngine {
         BigDecimal spreadPoints(Series s, int idx) {
             if (p.spreadMode() == SpreadMode.FIXED) return BigDecimal.valueOf(p.fixedSpreadPoints());
             Integer v = s.spreads.get(idx);
-            if (v == null) {
-                if (p.fixedSpreadPoints() != null) return BigDecimal.valueOf(p.fixedSpreadPoints());
+            if (v == null || v == 0) {
+                if (p.fixedSpreadPoints() != null && p.fixedSpreadPoints() > 0) {
+                    return BigDecimal.valueOf(p.fixedSpreadPoints());
+                }
+                String problem = v == null ? "has no spread" : "has zero spread";
                 throw new BacktestDataException("bar " + s.bars.get(idx).openTimeUtc() + " of " + s.symbol + " " + s.timeframe
-                        + " has no spread and spreadMode is BAR (supply fixedSpreadPoints as the fallback or use FIXED)");
+                        + " " + problem + " and spreadMode is BAR; zero/missing spread is not treated as free execution "
+                        + "(supply a positive fixedSpreadPoints fallback or use FIXED with a positive spread)");
             }
             if (v < 0) {
                 throw new BacktestDataException("bar " + s.bars.get(idx).openTimeUtc() + " of " + s.symbol + " has a negative spread " + v);
@@ -495,21 +521,13 @@ public class BacktestEngine {
             st.lastSpreadPoints = spPts;
             st.lastIdx = e.idx();
 
-            if (st.pending != null) {
-                Pending pd = st.pending;
-                st.pending = null;
-                if (pd.barIndex() != e.idx()) {
-                    throw new IllegalStateException("pending entry for bar " + pd.barIndex() + " met bar " + e.idx());
-                }
-                fill(st, s, e.idx(), pd, spPts);
-            }
             for (Iterator<Position> it = st.open.iterator(); it.hasNext(); ) {
                 Position pos = it.next();
                 if (exitCheck(st, s, e.idx(), pos, bar, spPts)) it.remove();
             }
         }
 
-        void fill(SymState st, Series s, int idx, Pending pd, BigDecimal spPts) {
+        void fill(SymState st, Series s, int idx, Pending pd, RiskDecision rd, BigDecimal spPts) {
             Bar bar = s.bars.get(idx);
             BigDecimal point = st.spec.point();
             BigDecimal slip = p.slippagePoints().multiply(point);
@@ -525,12 +543,11 @@ public class BacktestEngine {
                         + in.stopLoss().toPlainString() + ", TP " + in.takeProfit().toPlainString() + "); trade not opened"), List.of()));
                 return;
             }
-            RiskDecision rd = pd.decision();
             BigDecimal planned = rd.riskAmount() != null && rd.riskAmount().signum() > 0 ? rd.riskAmount()
                     : in.stopLoss().subtract(entry).abs().divide(st.spec.tradeTickSize(), MC)
                             .multiply(tickValue(st.spec, false), MC).multiply(rd.volume(), MC);
             Position pos = new Position(++ticketSeq, buy, rd.volume(), entry, in.stopLoss(), in.takeProfit(),
-                    planned.setScale(4, RoundingMode.HALF_EVEN), pd.signalClose(), bar.openTimeUtc(), idx, summarise(rd));
+                    planned.setScale(4, RoundingMode.HALF_EVEN), pd.signalClose(), pd.entryTime(), idx, summarise(rd));
             if (buy) pos.spreadCost = priceCost(st.spec, spPts.multiply(point), rd.volume());
             pos.slippageCost = priceCost(st.spec, slip, rd.volume());
             st.open.add(pos);
@@ -683,7 +700,7 @@ public class BacktestEngine {
                     new DataQuality(status, window.size(), 0, lastOpen, lastClose, t, missing));
         }
 
-        void decide(Event e, Instant t) {
+        void decide(Event e, Instant t, java.util.PriorityQueue<ReplayEvent> events) {
             SymState st = e.st();
             evaluated++;
             Map<String, MarketSnapshot> snaps = new LinkedHashMap<>();
@@ -704,11 +721,11 @@ public class BacktestEngine {
                     snaps.values().stream().map(m -> m.quality().status()).filter(x -> x != DataStatus.VALID).distinct()
                             .forEach(x -> dnvByStatus.merge(x.name(), 1, Integer::sum));
                 }
-                case CANDIDATE -> candidate(e, t, d);
+                case CANDIDATE -> candidate(e, t, d, events);
             }
         }
 
-        void candidate(Event e, Instant t, StrategyDecision d) {
+        void candidate(Event e, Instant t, StrategyDecision d, java.util.PriorityQueue<ReplayEvent> events) {
             SymState st = e.st();
             candidates++;
             String side = d.direction().name();
@@ -723,28 +740,75 @@ public class BacktestEngine {
             if (ni >= s.bars.size() || !s.bars.get(ni).openTimeUtc().equals(t)) {
                 noNextBar++;
                 rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(), "NO_NEXT_BAR",
-                        List.of("no " + s.timeframe + " bar opens at " + t + " (weekend/holiday gap or end of data), so no entry price exists"),
-                        List.of()));
+                        List.of("no contiguous " + s.timeframe + " bar opens at signal close " + t), List.of()));
                 return;
             }
+            if (st.pending != null) {
+                rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(), "PENDING",
+                        List.of("another entry is already awaiting its first executable quote"), List.of()));
+                return;
+            }
+
             Bar next = s.bars.get(ni);
-            BigDecimal bid = next.open();
-            BigDecimal ask = bid.add(spreadPoints(s, ni).multiply(st.spec.point()));
+            Instant entryTime;
+            BigDecimal entrySpread;
+            if (p.spreadMode() == SpreadMode.FIXED) {
+                entryTime = next.openTimeUtc();
+                entrySpread = BigDecimal.valueOf(p.fixedSpreadPoints());
+            } else {
+                entryTime = s.firstTickTimes.get(ni);
+                Integer firstSpread = s.firstTickSpreads.get(ni);
+                // No candle-spread fallback is allowed here: only the first recorded tick
+                // is an executable quote for BAR-mode entry.
+                if (entryTime == null || firstSpread == null || firstSpread <= 0) {
+                    rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(),
+                            "SPREAD_DATA", List.of("no valid stored first-tick timestamp and positive spread for entry bar "
+                            + next.openTimeUtc() + "; BAR mode fails closed"), List.of()));
+                    return;
+                }
+                if (entryTime.isBefore(next.openTimeUtc()) || !entryTime.isBefore(next.closeTimeUtc()) || entryTime.isBefore(t)) {
+                    rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(),
+                            "SPREAD_DATA", List.of("first-tick quote timestamp " + entryTime + " is outside the entry bar or precedes signal close"),
+                            List.of()));
+                    return;
+                }
+                entrySpread = BigDecimal.valueOf(firstSpread);
+            }
+
             TradeIntent.Side sd = d.direction() == StrategyDecision.Direction.BUY ? TradeIntent.Side.BUY : TradeIntent.Side.SELL;
             TradeIntent intent = new TradeIntent(strategy.id(), strategy.version(), st.symbol + "@" + t, st.symbol, sd,
                     d.entryReference(), d.stopLoss(), d.takeProfit(), t,
                     d.indicators() == null ? null : d.indicators().get(com.loriginal.lft.risk.TradeIntents.REWARD_RISK_TARGET_KEY),
                     d.indicators() == null ? null : d.indicators().get(com.loriginal.lft.risk.TradeIntents.MAX_STOP_DISTANCE_KEY));
 
+            Pending pending = new Pending(intent, ni, t, entryTime, entrySpread);
+            st.pending = pending;
+            events.add(new ReplayEvent(st, ni, entryTime, true));
+        }
+
+        void processEntry(SymState st, int idx, Instant t) {
+            Pending pd = st.pending;
+            if (pd == null || pd.barIndex() != idx || !pd.entryTime().equals(t)) {
+                throw new IllegalStateException("entry event has no matching pending intent for " + st.symbol + " at " + t);
+            }
+            st.pending = null;
+            Series s = st.signal;
+            Bar bar = s.bars.get(idx);
+            BigDecimal bid = bar.open();
+            BigDecimal ask = bid.add(pd.spreadPoints().multiply(st.spec.point()));
+            TradeIntent intent = pd.intent();
+
             if (preparer != null) {
                 TradeIntentPreparer.Preparation prep = preparer.prepare(intent, quoted(st.spec, bid, ask));
                 if (!prep.ready()) {
                     preparationRejected++;
-                    rejected.add(new RejectedCandidate(st.symbol, side, t, d.entryReference(), d.stopLoss(), d.takeProfit(), "PREPARATION",
+                    rejected.add(new RejectedCandidate(st.symbol, intent.side().name(), pd.signalClose(), intent.entryReference(),
+                            intent.stopLoss(), intent.takeProfit(), "PREPARATION",
                             List.of(prep.check().detail()), List.of(TradeIntentPreparer.CHECK)));
                     return;
                 }
                 intent = prep.intent();
+                pd = new Pending(intent, idx, pd.signalClose(), t, pd.spreadPoints());
             }
 
             RiskContext ctx = riskContext(st, bid, ask, t);
@@ -755,20 +819,28 @@ public class BacktestEngine {
                 riskRejected++;
                 List<String> reasons = new ArrayList<>(rd.reasons());
                 if (rd.approved()) reasons.add("approved without a positive volume");
-                rejected.add(new RejectedCandidate(st.symbol, side, t, intent.entryReference(), intent.stopLoss(), intent.takeProfit(), "RISK",
-                        reasons, failedChecks(rd)));
+                rejected.add(new RejectedCandidate(st.symbol, intent.side().name(), pd.signalClose(), intent.entryReference(),
+                        intent.stopLoss(), intent.takeProfit(), "RISK", reasons, failedChecks(rd)));
                 return;
             }
             riskApproved++;
-            st.pending = new Pending(intent, rd, ni, t);
+            fill(st, s, idx, pd, rd, pd.spreadPoints());
         }
 
         RiskContext riskContext(SymState target, BigDecimal bid, BigDecimal ask, Instant t) {
+            BigDecimal contextEquity = balance;
+            for (SymState x : states) {
+                for (Position pos : x.open) {
+                    BigDecimal mark = x == target ? (pos.buy ? bid : ask)
+                            : x.lastClose == null ? pos.entry : markPrice(x, pos);
+                    contextEquity = contextEquity.add(money(x.spec, pos.buy, pos.entry, mark, pos.volume)
+                            .subtract(commission(pos.volume)).setScale(2, RoundingMode.HALF_EVEN));
+                }
+            }
             BrokerAccount acct = new BrokerAccount(0, "LFT-BACKTEST", "LFT backtest simulation (not a broker)", p.accountCurrency(),
-                    balance, equity, BigDecimal.ZERO, equity, null, 100, "DEMO", true, true);
+                    balance, contextEquity, BigDecimal.ZERO, contextEquity, null, 100, "DEMO", true, true);
             Map<String, SymbolSpec> quotes = new LinkedHashMap<>();
             List<BrokerPosition> positions = new ArrayList<>();
-            int pendingTicket = 0;
             for (SymState x : states) {
                 if (x == target) {
                     quotes.put(x.symbol, quoted(x.spec, bid, ask));
@@ -778,18 +850,16 @@ public class BacktestEngine {
                     quotes.put(x.symbol, x.spec);
                 }
                 for (Position pos : x.open) {
+                    BigDecimal mark = x == target ? (pos.buy ? bid : ask)
+                            : x.lastClose == null ? pos.entry : markPrice(x, pos);
+                    BigDecimal pnl = money(x.spec, pos.buy, pos.entry, mark, pos.volume)
+                            .subtract(commission(pos.volume)).setScale(2, RoundingMode.HALF_EVEN);
                     positions.add(new BrokerPosition(pos.ticket, pos.ticket, x.symbol, pos.buy ? "BUY" : "SELL", pos.volume, pos.entry,
-                            pos.sl, pos.tp, markPrice(x, pos), markPnl(x, pos), BigDecimal.ZERO, pos.entryTime.getEpochSecond(), null, 0,
-                            "BACKTEST"));
-                }
-                if (x.pending != null) {
-                    TradeIntent in = x.pending.intent();
-                    positions.add(new BrokerPosition(--pendingTicket, pendingTicket, x.symbol, in.side().name(), x.pending.decision().volume(),
-                            in.entryReference(), in.stopLoss(), in.takeProfit(), in.entryReference(), BigDecimal.ZERO, BigDecimal.ZERO,
-                            t.getEpochSecond(), null, 0, "BACKTEST-PENDING"));
+                            pos.sl, pos.tp, mark, pnl, BigDecimal.ZERO, pos.entryTime.getEpochSecond(), null, 0, "BACKTEST"));
                 }
             }
-            return new RiskContext(acct, quotes, positions, balance.subtract(dayStartBalance), dayStartBalance, peakEquity, false, t);
+            return new RiskContext(acct, quotes, positions, balance.subtract(dayStartBalance), dayStartBalance,
+                    peakEquity.max(contextEquity), false, t);
         }
 
         List<String> failedChecks(RiskDecision rd) {
@@ -821,7 +891,8 @@ public class BacktestEngine {
             }
             Map<String, String> costModel = new TreeMap<>();
             costModel.put("spread", p.spreadMode() == SpreadMode.BAR
-                    ? "BAR (MT5 per-bar spread; " + countZeroSpread() + " bar(s) had 0/missing spread)" : "FIXED " + p.fixedSpreadPoints() + " points");
+                    ? "BAR (first-tick spread on entry; MT5 per-bar spread on exits; " + countZeroSpread()
+                    + " exit bar(s) had 0/missing spread)" : "FIXED " + p.fixedSpreadPoints() + " points");
             costModel.put("slippage", p.slippagePoints().toPlainString() + " point(s), adverse on entry, SL and market exits");
             costModel.put("commission", p.commissionPerLotPerSide().toPlainString() + " per lot per side (both sides)");
             costModel.put("swap", swapMissing ? "NOT MODELLED (no rates supplied)" : "ASSUMED per-lot nightly rates, Wednesday x3");
